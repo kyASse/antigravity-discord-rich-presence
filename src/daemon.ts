@@ -10,6 +10,7 @@ import {
     type PluginConfig
 } from "./types.js";
 import { loadDaemonConfig } from "./config.js";
+import { sendTaskCompletedWebhook } from "./webhook.js";
 
 export interface DaemonOptions {
     ipcPath?: string;
@@ -25,6 +26,8 @@ export interface DaemonOptions {
     globalConfig?: Partial<PluginConfig>;
     enableWorkspaceConfig?: boolean;
     onWatchdogExit?: () => void;
+    webhookFetch?: typeof fetch;
+    webhookTimeoutMs?: number;
 }
 
 /**
@@ -48,6 +51,8 @@ export class RpcDaemon {
     private readonly onWatchdogExit?: () => void;
     private readonly clientFactory?: () => Client;
     private readonly hasCustomClient: boolean;
+    private readonly webhookFetch?: typeof fetch;
+    private readonly webhookTimeoutMs?: number;
 
     private rpcClient: Client;
     private _isConnected = false;
@@ -68,11 +73,22 @@ export class RpcDaemon {
 
     constructor(config: PluginConfig = DEFAULT_CONFIG, options: DaemonOptions = {}) {
         this.config = config;
+        this.webhookFetch = options.webhookFetch;
+        this.webhookTimeoutMs = options.webhookTimeoutMs;
         this.stateMachine = new PresenceStateMachine(this.config, {
             subagentTtlMs: options.subagentTtlMs,
             env: options.env,
             globalConfig: options.globalConfig,
-            enableWorkspaceConfig: options.enableWorkspaceConfig
+            enableWorkspaceConfig: options.enableWorkspaceConfig,
+            onTurnCompleted: (summary) => {
+                if (this.isStopping || !summary.webhookUrl) {
+                    return;
+                }
+                void sendTaskCompletedWebhook(summary, {
+                    fetchImpl: this.webhookFetch,
+                    timeoutMs: this.webhookTimeoutMs
+                }).catch(() => {});
+            }
         });
         this.ipcServer = new IpcServer(options.ipcPath);
         this.throttleMs = options.throttleMs ?? 2000;
