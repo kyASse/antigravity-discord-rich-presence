@@ -640,4 +640,428 @@ describe("Presence State Machine", () => {
             fs.rmSync(dirB, { recursive: true, force: true });
         }
     });
+
+    it("renders detected tech stack in small slot by default and reverts to brain on THINKING", async () => {
+        const sm = new PresenceStateMachine(DEFAULT_CONFIG);
+        const executing = await sm.handleHook({
+            event: "PreToolUse",
+            conversationId: "ts-small",
+            toolName: "edit_file",
+            toolArgs: { Path: "src/app.ts" }
+        });
+        assert.equal(executing?.smallImageKey, "typescript");
+        assert.equal(executing?.smallImageText, "TypeScript");
+        assert.equal(executing?.largeImageKey, "antigravity");
+        assert.equal(executing?.largeImageText, "Antigravity");
+
+        const thinking = await sm.handleHook({
+            event: "PostToolUse",
+            conversationId: "ts-small"
+        });
+        assert.equal(thinking?.smallImageKey, "brain");
+        assert.equal(thinking?.smallImageText, "Thinking");
+        assert.equal(thinking?.largeImageKey, "antigravity");
+    });
+
+    it("falls back to workspace manifest on non-file tools and suppresses both file and workspace stack on sensitive files", async () => {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ts-manifest-sens-"));
+        try {
+            fs.writeFileSync(path.join(tmpDir, "tsconfig.json"), "{}", "utf-8");
+
+            // Default small slot
+            const smSmall = new PresenceStateMachine(DEFAULT_CONFIG);
+            const runCmd = await smSmall.handleHook({
+                event: "PreToolUse",
+                conversationId: "c-small",
+                cwd: tmpDir,
+                toolName: "run_command",
+                toolArgs: { CommandLine: "npm test" }
+            });
+            assert.equal(runCmd?.smallImageKey, "typescript");
+            assert.equal(runCmd?.smallImageText, "TypeScript");
+            assert.equal(runCmd?.largeImageKey, "antigravity");
+
+            const envSmall = await smSmall.handleHook({
+                event: "PreToolUse",
+                conversationId: "c-small",
+                cwd: tmpDir,
+                toolName: "read_file",
+                toolArgs: { Path: path.join(tmpDir, ".env") }
+            });
+            assert.equal(envSmall?.smallImageKey, "gear");
+            assert.equal(envSmall?.smallImageText, "Executing tool");
+            assert.equal(envSmall?.largeImageKey, "antigravity");
+
+            const keySmall = await smSmall.handleHook({
+                event: "PreToolUse",
+                conversationId: "c-small",
+                cwd: tmpDir,
+                toolName: "read_file",
+                toolArgs: { Path: path.join(tmpDir, "id_rsa") }
+            });
+            assert.equal(keySmall?.smallImageKey, "gear");
+            assert.equal(keySmall?.smallImageText, "Executing tool");
+            assert.equal(keySmall?.largeImageKey, "antigravity");
+
+            // Large slot
+            const smLarge = new PresenceStateMachine({
+                ...DEFAULT_CONFIG,
+                techStackIconSlot: "large"
+            });
+            const runCmdLarge = await smLarge.handleHook({
+                event: "PreToolUse",
+                conversationId: "c-large",
+                cwd: tmpDir,
+                toolName: "run_command",
+                toolArgs: { CommandLine: "npm test" }
+            });
+            assert.equal(runCmdLarge?.largeImageKey, "typescript");
+            assert.equal(runCmdLarge?.largeImageText, "TypeScript — Antigravity");
+            assert.equal(runCmdLarge?.smallImageKey, "gear");
+            assert.equal(runCmdLarge?.smallImageText, "Executing tool");
+
+            const envLarge = await smLarge.handleHook({
+                event: "PreToolUse",
+                conversationId: "c-large",
+                cwd: tmpDir,
+                toolName: "read_file",
+                toolArgs: { Path: path.join(tmpDir, ".env") }
+            });
+            assert.equal(envLarge?.largeImageKey, "antigravity");
+            assert.equal(envLarge?.largeImageText, "Antigravity");
+            assert.equal(envLarge?.smallImageKey, "gear");
+            assert.equal(envLarge?.smallImageText, "Executing tool");
+
+            const keyLarge = await smLarge.handleHook({
+                event: "PreToolUse",
+                conversationId: "c-large",
+                cwd: tmpDir,
+                toolName: "read_file",
+                toolArgs: { Path: path.join(tmpDir, "id_rsa") }
+            });
+            assert.equal(keyLarge?.largeImageKey, "antigravity");
+            assert.equal(keyLarge?.largeImageText, "Antigravity");
+            assert.equal(keyLarge?.smallImageKey, "gear");
+            assert.equal(keyLarge?.smallImageText, "Executing tool");
+        } finally {
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+    });
+
+    it("never scans process.cwd() when cwd is omitted (DEFAULT_WORKSPACE_KEY isolation)", async () => {
+        const smSmall = new PresenceStateMachine(DEFAULT_CONFIG);
+        const execNoCwd = await smSmall.handleHook({
+            event: "PreToolUse",
+            conversationId: "no-cwd-small",
+            toolName: "run_command",
+            toolArgs: { CommandLine: "echo hi" }
+        });
+        assert.equal(execNoCwd?.smallImageKey, "gear");
+        assert.equal(execNoCwd?.smallImageText, "Executing tool");
+        assert.equal(execNoCwd?.largeImageKey, "antigravity");
+
+        const smLarge = new PresenceStateMachine({
+            ...DEFAULT_CONFIG,
+            techStackIconSlot: "large"
+        });
+        const thinkNoCwd = await smLarge.handleHook({
+            event: "PreInvocation",
+            conversationId: "no-cwd-large"
+        });
+        assert.equal(thinkNoCwd?.smallImageKey, "brain");
+        assert.equal(thinkNoCwd?.largeImageKey, "antigravity");
+        assert.equal(thinkNoCwd?.largeImageText, "Antigravity");
+
+        const execNoCwdLarge = await smLarge.handleHook({
+            event: "PreToolUse",
+            conversationId: "no-cwd-large",
+            toolName: "run_command",
+            toolArgs: { CommandLine: "echo hi" }
+        });
+        assert.equal(execNoCwdLarge?.smallImageKey, "gear");
+        assert.equal(execNoCwdLarge?.largeImageKey, "antigravity");
+        assert.equal(execNoCwdLarge?.largeImageText, "Antigravity");
+    });
+
+    it("disables tech stack icons for custom clientId under auto, allows explicit true, and suppresses in stealth", async () => {
+        const customAuto = new PresenceStateMachine({
+            ...DEFAULT_CONFIG,
+            clientId: "999999999999999999",
+            techStackIcons: "auto"
+        });
+        const autoAct = await customAuto.handleHook({
+            event: "PreToolUse",
+            conversationId: "c-auto",
+            toolName: "edit_file",
+            toolArgs: { Path: "src/app.ts" }
+        });
+        assert.equal(autoAct?.smallImageKey, "gear");
+        assert.equal(autoAct?.smallImageText, "Executing tool");
+
+        const customForced = new PresenceStateMachine({
+            ...DEFAULT_CONFIG,
+            clientId: "999999999999999999",
+            techStackIcons: true
+        });
+        const forcedAct = await customForced.handleHook({
+            event: "PreToolUse",
+            conversationId: "c-forced",
+            toolName: "edit_file",
+            toolArgs: { Path: "src/app.ts" }
+        });
+        assert.equal(forcedAct?.smallImageKey, "typescript");
+        assert.equal(forcedAct?.smallImageText, "TypeScript");
+
+        const stealthSm = new PresenceStateMachine({
+            ...DEFAULT_CONFIG,
+            privacyProfile: "stealth",
+            techStackIcons: true,
+            techStackIconSlot: "large",
+            showRepoButton: true,
+            customButtonLabel: "Docs",
+            customButtonUrl: "https://example.com/docs"
+        });
+        const stealthAct = await stealthSm.handleHook({
+            event: "PreToolUse",
+            conversationId: "c-stealth",
+            toolName: "edit_file",
+            toolArgs: { Path: "src/app.ts" }
+        });
+        assert.equal(stealthAct?.largeImageKey, "antigravity");
+        assert.equal(stealthAct?.largeImageText, "Antigravity");
+        assert.equal(stealthAct?.smallImageKey, undefined);
+        assert.equal(stealthAct?.smallImageText, undefined);
+        assert.equal(stealthAct?.buttons, undefined);
+    });
+
+    it("renders tech stack in large slot across active states and reverts to antigravity on IDLE", async () => {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ts-large-slot-"));
+        try {
+            fs.writeFileSync(path.join(tmpDir, "Cargo.toml"), '[package]\nname = "demo"\n', "utf-8");
+
+            const sm = new PresenceStateMachine({
+                ...DEFAULT_CONFIG,
+                techStackIconSlot: "large"
+            });
+
+            const execAct = await sm.handleHook({
+                event: "PreToolUse",
+                conversationId: "c-rust",
+                cwd: tmpDir,
+                toolName: "edit_file",
+                toolArgs: { Path: path.join(tmpDir, "src", "main.rs") }
+            });
+            assert.equal(execAct?.largeImageKey, "rust");
+            assert.equal(execAct?.largeImageText, "Rust — Antigravity");
+            assert.equal(execAct?.smallImageKey, "gear");
+            assert.equal(execAct?.smallImageText, "Executing tool");
+
+            const thinkAct = await sm.handleHook({
+                event: "PostToolUse",
+                conversationId: "c-rust",
+                cwd: tmpDir
+            });
+            assert.equal(thinkAct?.largeImageKey, "rust");
+            assert.equal(thinkAct?.largeImageText, "Rust — Antigravity");
+            assert.equal(thinkAct?.smallImageKey, "brain");
+
+            const reviewAct = await sm.handleHook({
+                event: "Stop",
+                conversationId: "c-rust",
+                cwd: tmpDir,
+                terminationReason: "NO_TOOL_CALL"
+            });
+            assert.equal(reviewAct?.largeImageKey, "rust");
+            assert.equal(reviewAct?.largeImageText, "Rust — Antigravity");
+            assert.equal(reviewAct?.smallImageKey, "hourglass");
+
+            const idleAct = sm.handleIdleTimeout();
+            assert.equal(idleAct?.largeImageKey, "antigravity");
+            assert.equal(idleAct?.largeImageText, "Antigravity");
+            assert.equal(idleAct?.smallImageKey, "zzz");
+        } finally {
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+    });
+
+    it("builds smart View Branch URL when upstream exists, supports dual buttons, and handles partial/invalid Button 2", async () => {
+        const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), "state-dual-btn-"));
+        try {
+            const bareRemote = path.join(tmpBase, "remote.git");
+            const gitRepo = path.join(tmpBase, "repo");
+            const nonGitDir = path.join(tmpBase, "non-git");
+            fs.mkdirSync(bareRemote);
+            fs.mkdirSync(gitRepo);
+            fs.mkdirSync(nonGitDir);
+
+            execFileSync("git", ["init", "--bare"], { cwd: bareRemote, stdio: "ignore" });
+            execFileSync("git", ["init"], { cwd: gitRepo, stdio: "ignore" });
+            execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: gitRepo, stdio: "ignore" });
+            execFileSync("git", ["config", "user.name", "Test User"], { cwd: gitRepo, stdio: "ignore" });
+            execFileSync("git", ["checkout", "-b", "feat/stage4"], { cwd: gitRepo, stdio: "ignore" });
+            fs.writeFileSync(path.join(gitRepo, "README.md"), "# Demo");
+            execFileSync("git", ["add", "."], { cwd: gitRepo, stdio: "ignore" });
+            execFileSync("git", ["commit", "-m", "init"], { cwd: gitRepo, stdio: "ignore" });
+            execFileSync("git", ["remote", "add", "origin", bareRemote], { cwd: gitRepo, stdio: "ignore" });
+
+            // Local-only branch (no upstream yet) -> falls back to View Repository
+            const smLocal = new PresenceStateMachine({
+                ...DEFAULT_CONFIG,
+                showRepoButton: true,
+                showBranchUrl: true
+            });
+            const localAct = await smLocal.handleHook({
+                event: "PreInvocation",
+                conversationId: "c-local",
+                cwd: gitRepo
+            });
+            // Set remote URL after push? Wait: localAct wouldn't have https url if origin is bareRemote.
+            // Push first, then point origin URL to GitHub HTTPS while keeping @{u} tracking ref.
+            execFileSync("git", ["push", "-u", "origin", "feat/stage4"], { cwd: gitRepo, stdio: "ignore" });
+            execFileSync(
+                "git",
+                ["remote", "set-url", "origin", "https://github.com/test-owner/test-repo.git"],
+                { cwd: gitRepo, stdio: "ignore" }
+            );
+            assert.equal(localAct?.buttons, undefined);
+
+            // Tracked branch + showBranchUrl: true -> View Branch + Button 2
+            const smTracked = new PresenceStateMachine({
+                ...DEFAULT_CONFIG,
+                showRepoButton: true,
+                showBranchUrl: true,
+                customButtonLabel: "Read Docs",
+                customButtonUrl: "https://docs.example.com"
+            });
+            const trackedAct = await smTracked.handleHook({
+                event: "PreInvocation",
+                conversationId: "c-tracked",
+                cwd: gitRepo
+            });
+            assert.deepEqual(trackedAct?.buttons, [
+                { label: "View Branch", url: "https://github.com/test-owner/test-repo/tree/feat/stage4" },
+                { label: "Read Docs", url: "https://docs.example.com" }
+            ]);
+
+            // showBranchUrl: false -> View Repository + Button 2
+            const smNoBranch = new PresenceStateMachine({
+                ...DEFAULT_CONFIG,
+                showRepoButton: true,
+                showBranchUrl: false,
+                customButtonLabel: "Read Docs",
+                customButtonUrl: "https://docs.example.com"
+            });
+            const noBranchAct = await smNoBranch.handleHook({
+                event: "PreInvocation",
+                conversationId: "c-no-branch",
+                cwd: gitRepo
+            });
+            assert.deepEqual(noBranchAct?.buttons, [
+                { label: "View Repository", url: "https://github.com/test-owner/test-repo" },
+                { label: "Read Docs", url: "https://docs.example.com" }
+            ]);
+
+            // showRepoButton: false -> Button 2 appears alone
+            const smOnlyCustom = new PresenceStateMachine({
+                ...DEFAULT_CONFIG,
+                showRepoButton: false,
+                customButtonLabel: "Portfolio",
+                customButtonUrl: "https://example.com"
+            });
+            const onlyCustomGit = await smOnlyCustom.handleHook({
+                event: "PreInvocation",
+                conversationId: "c-only-custom",
+                cwd: gitRepo
+            });
+            assert.deepEqual(onlyCustomGit?.buttons, [
+                { label: "Portfolio", url: "https://example.com" }
+            ]);
+
+            // Non-git workspace -> Button 2 appears alone even when showRepoButton is true
+            const smNonGit = new PresenceStateMachine({
+                ...DEFAULT_CONFIG,
+                showRepoButton: true,
+                customButtonLabel: "Portfolio",
+                customButtonUrl: "https://example.com"
+            });
+            const nonGitAct = await smNonGit.handleHook({
+                event: "PreInvocation",
+                conversationId: "c-non-git",
+                cwd: nonGitDir
+            });
+            assert.deepEqual(nonGitAct?.buttons, [
+                { label: "Portfolio", url: "https://example.com" }
+            ]);
+
+            // Local-only branch (new branch without upstream) with https remote -> View Repository
+            execFileSync("git", ["checkout", "-b", "local-feature"], { cwd: gitRepo, stdio: "ignore" });
+            const smLocalHttps = new PresenceStateMachine({
+                ...DEFAULT_CONFIG,
+                showRepoButton: true,
+                showBranchUrl: true
+            });
+            const localHttpsAct = await smLocalHttps.handleHook({
+                event: "PreInvocation",
+                conversationId: "c-local-https",
+                cwd: gitRepo
+            });
+            assert.deepEqual(localHttpsAct?.buttons, [
+                { label: "View Repository", url: "https://github.com/test-owner/test-repo" }
+            ]);
+
+            // Long customButtonLabel (> 32 chars) truncated cleanly
+            const smLongLabel = new PresenceStateMachine({
+                ...DEFAULT_CONFIG,
+                showRepoButton: true,
+                customButtonLabel: "Very Long Custom Companion Button Label",
+                customButtonUrl: "https://docs.example.com"
+            });
+            const longLabelAct = await smLongLabel.handleHook({
+                event: "PreInvocation",
+                conversationId: "c-long-label",
+                cwd: gitRepo
+            });
+            assert.equal(longLabelAct?.buttons?.length, 2);
+            assert.equal(longLabelAct?.buttons?.[1]?.label.length, 32);
+            assert.ok(longLabelAct?.buttons?.[1]?.label.endsWith("..."));
+
+            // Partial / invalid Button 2 cases omit Button 2 cleanly without breaking Button 1
+            for (const badCustom of [
+                { customButtonUrl: "https://docs.example.com" },
+                { customButtonLabel: "X", customButtonUrl: "https://docs.example.com" },
+                { customButtonLabel: "Evil", customButtonUrl: "javascript:alert(1)" }
+            ]) {
+                const smBad = new PresenceStateMachine({
+                    ...DEFAULT_CONFIG,
+                    showRepoButton: true,
+                    ...badCustom
+                });
+                const badAct = await smBad.handleHook({
+                    event: "PreInvocation",
+                    conversationId: "c-bad-btn2",
+                    cwd: gitRepo
+                });
+                assert.deepEqual(badAct?.buttons, [
+                    { label: "View Repository", url: "https://github.com/test-owner/test-repo" }
+                ]);
+            }
+
+            // Stealth hides all buttons
+            const smStealth = new PresenceStateMachine({
+                ...DEFAULT_CONFIG,
+                privacyProfile: "stealth",
+                showRepoButton: true,
+                customButtonLabel: "Docs",
+                customButtonUrl: "https://docs.example.com"
+            });
+            const stealthAct = await smStealth.handleHook({
+                event: "PreInvocation",
+                conversationId: "c-stealth-btn",
+                cwd: gitRepo
+            });
+            assert.equal(stealthAct?.buttons, undefined);
+        } finally {
+            fs.rmSync(tmpBase, { recursive: true, force: true });
+        }
+    });
 });
