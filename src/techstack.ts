@@ -43,7 +43,7 @@ const TECH_STACK_DEFINITIONS: readonly TechStackDefinition[] = [
         assetKey: "docker",
         label: "Docker",
         extensions: [".dockerfile"],
-        basenames: ["dockerfile", "docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml"],
+        basenames: ["dockerfile", ".dockerfile", "docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml"],
         basenamePrefixes: ["dockerfile."]
     }
 ];

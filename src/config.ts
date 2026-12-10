@@ -265,7 +265,7 @@ export function toWorkspaceOverrides(overrides: ConfigOverrides): Partial<Plugin
     return result;
 }
 
-function toPluginOverrides(overrides: ConfigOverrides): Partial<PluginConfig> {
+export function toPluginOverrides(overrides: ConfigOverrides): Partial<PluginConfig> {
     const result = toWorkspaceOverrides(overrides);
     if (overrides.clientId !== undefined) {
         result.clientId = overrides.clientId;

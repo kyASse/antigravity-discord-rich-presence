@@ -13,6 +13,7 @@ import {
     getWorkspaceConfigPath,
     loadConfigFile,
     parseConfigOverridesFromEnv,
+    toPluginOverrides,
     toWorkspaceOverrides
 } from "./config.js";
 import {
@@ -100,10 +101,10 @@ export class PresenceStateMachine {
 
     constructor(config: PluginConfig = DEFAULT_CONFIG, options: PresenceStateMachineOptions = {}) {
         this.baseConfig = options.globalConfig
-            ? { ...DEFAULT_CONFIG, ...options.globalConfig }
+            ? { ...DEFAULT_CONFIG, clientId: config.clientId, ...options.globalConfig }
             : config;
         this.envOverrides = options.env
-            ? toWorkspaceOverrides(parseConfigOverridesFromEnv(options.env))
+            ? toPluginOverrides(parseConfigOverridesFromEnv(options.env))
             : {};
         this.config = (options.globalConfig || options.env)
             ? { ...this.baseConfig, ...this.envOverrides }

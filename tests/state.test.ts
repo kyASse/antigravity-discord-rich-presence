@@ -832,6 +832,37 @@ describe("Presence State Machine", () => {
         assert.equal(stealthAct?.smallImageKey, undefined);
         assert.equal(stealthAct?.smallImageText, undefined);
         assert.equal(stealthAct?.buttons, undefined);
+
+        // Daemon-style options (globalConfig: {} + env: { AGY_DISCORD_CLIENT_ID }) must preserve env clientId
+        const daemonEnvAuto = new PresenceStateMachine(DEFAULT_CONFIG, {
+            globalConfig: {},
+            env: { AGY_DISCORD_CLIENT_ID: "999999999999999999" }
+        });
+        assert.equal(daemonEnvAuto.config.clientId, "999999999999999999");
+        const daemonAutoAct = await daemonEnvAuto.handleHook({
+            event: "PreToolUse",
+            conversationId: "c-daemon-auto",
+            toolName: "edit_file",
+            toolArgs: { Path: "src/app.ts" }
+        });
+        assert.equal(daemonAutoAct?.smallImageKey, "gear");
+        assert.equal(daemonAutoAct?.smallImageText, "Executing tool");
+
+        const daemonEnvForced = new PresenceStateMachine(DEFAULT_CONFIG, {
+            globalConfig: {},
+            env: {
+                AGY_DISCORD_CLIENT_ID: "999999999999999999",
+                AGY_DISCORD_TECH_STACK_ICONS: "true"
+            }
+        });
+        const daemonForcedAct = await daemonEnvForced.handleHook({
+            event: "PreToolUse",
+            conversationId: "c-daemon-forced",
+            toolName: "edit_file",
+            toolArgs: { Path: "src/app.ts" }
+        });
+        assert.equal(daemonForcedAct?.smallImageKey, "typescript");
+        assert.equal(daemonForcedAct?.smallImageText, "TypeScript");
     });
 
     it("renders tech stack in large slot across active states and reverts to antigravity on IDLE", async () => {

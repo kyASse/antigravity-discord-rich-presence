@@ -32012,7 +32012,7 @@ var TECH_STACK_DEFINITIONS = [
     assetKey: "docker",
     label: "Docker",
     extensions: [".dockerfile"],
-    basenames: ["dockerfile", "docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml"],
+    basenames: ["dockerfile", ".dockerfile", "docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml"],
     basenamePrefixes: ["dockerfile."]
   }
 ];
@@ -32158,8 +32158,8 @@ var PresenceStateMachine = class {
   largeImageKey = "antigravity";
   largeImageText = "Antigravity";
   constructor(config = DEFAULT_CONFIG, options = {}) {
-    this.baseConfig = options.globalConfig ? { ...DEFAULT_CONFIG, ...options.globalConfig } : config;
-    this.envOverrides = options.env ? toWorkspaceOverrides(parseConfigOverridesFromEnv(options.env)) : {};
+    this.baseConfig = options.globalConfig ? { ...DEFAULT_CONFIG, clientId: config.clientId, ...options.globalConfig } : config;
+    this.envOverrides = options.env ? toPluginOverrides(parseConfigOverridesFromEnv(options.env)) : {};
     this.config = options.globalConfig || options.env ? { ...this.baseConfig, ...this.envOverrides } : config;
     this.enableWorkspaceConfig = options.enableWorkspaceConfig ?? true;
     this.configCacheTtlMs = options.configCacheTtlMs ?? 5e3;

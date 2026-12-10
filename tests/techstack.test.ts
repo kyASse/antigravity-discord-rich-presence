@@ -121,6 +121,7 @@ describe("Tech Stack Detector", () => {
             ["migrations/001.sql", "sql", "SQL"],
             // Docker
             ["Dockerfile", "docker", "Docker"],
+            [".dockerfile", "docker", "Docker"],
             ["/srv/app/dockerfile", "docker", "Docker"],
             ["C:\\app\\Dockerfile.prod", "docker", "Docker"],
             ["app.dockerfile", "docker", "Docker"],
