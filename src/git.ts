@@ -9,7 +9,7 @@ export interface GitInfo {
     hasUpstream?: boolean;
 }
 
-const DEFAULT_GIT_TIMEOUT_MS = 500;
+const DEFAULT_GIT_TIMEOUT_MS = 2000;
 
 function execGit(args: string[], cwd: string, timeoutMs: number = DEFAULT_GIT_TIMEOUT_MS): Promise<string | undefined> {
     return new Promise((resolve) => {
@@ -55,7 +55,7 @@ function extractRepoNameFromUrl(urlStr: string): string | undefined {
 
 /**
  * Safely inspects a directory for Git branch, repository name, and remote URL.
- * Runs non-blocking git commands with a short timeout (500ms).
+ * Runs non-blocking git commands with a short timeout (2000ms).
  * Sanitizes any remote URLs to remove credentials.
  * Never throws; returns empty object on non-git directories or errors.
  */

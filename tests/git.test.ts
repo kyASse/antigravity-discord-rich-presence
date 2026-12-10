@@ -49,7 +49,7 @@ describe("Git Info Reader", () => {
             const detachedInfo = await getGitInfo(tmpDir);
             assert.equal(detachedInfo.branch, undefined);
         } finally {
-            fs.rmSync(tmpDir, { recursive: true, force: true });
+            fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
         }
     });
 
@@ -114,7 +114,7 @@ describe("Git Info Reader", () => {
             const pushed = await getGitInfo(workDir);
             assert.equal(pushed.hasUpstream, true);
         } finally {
-            fs.rmSync(tmpBase, { recursive: true, force: true });
+            fs.rmSync(tmpBase, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
         }
     });
 });

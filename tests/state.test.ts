@@ -915,7 +915,6 @@ describe("Presence State Machine", () => {
                 conversationId: "c-local",
                 cwd: gitRepo
             });
-            // Set remote URL after push? Wait: localAct wouldn't have https url if origin is bareRemote.
             // Push first, then point origin URL to GitHub HTTPS while keeping @{u} tracking ref.
             execFileSync("git", ["push", "-u", "origin", "feat/stage4"], { cwd: gitRepo, stdio: "ignore" });
             execFileSync(
@@ -1025,11 +1024,12 @@ describe("Presence State Machine", () => {
             assert.equal(longLabelAct?.buttons?.[1]?.label.length, 32);
             assert.ok(longLabelAct?.buttons?.[1]?.label.endsWith("..."));
 
-            // Partial / invalid Button 2 cases omit Button 2 cleanly without breaking Button 1
+            // Partial / invalid Button 2 cases (including > 512 char URL) omit Button 2 cleanly without breaking Button 1
             for (const badCustom of [
                 { customButtonUrl: "https://docs.example.com" },
                 { customButtonLabel: "X", customButtonUrl: "https://docs.example.com" },
-                { customButtonLabel: "Evil", customButtonUrl: "javascript:alert(1)" }
+                { customButtonLabel: "Evil", customButtonUrl: "javascript:alert(1)" },
+                { customButtonLabel: "Too Long URL", customButtonUrl: `https://docs.example.com/${"a".repeat(500)}` }
             ]) {
                 const smBad = new PresenceStateMachine({
                     ...DEFAULT_CONFIG,
@@ -1061,7 +1061,54 @@ describe("Presence State Machine", () => {
             });
             assert.equal(stealthAct?.buttons, undefined);
         } finally {
-            fs.rmSync(tmpBase, { recursive: true, force: true });
+            fs.rmSync(tmpBase, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+        }
+    });
+
+    it("caches workspace tech stack manifest within techStackCacheTtlMs and refreshes after expiry", async () => {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "state-techstack-ttl-"));
+        try {
+            let now = 1_000;
+            const sm = new PresenceStateMachine(DEFAULT_CONFIG, {
+                now: () => now,
+                techStackCacheTtlMs: 30_000
+            });
+
+            // Initially no manifest -> falls back to default gear
+            const initial = await sm.handleHook({
+                event: "PreToolUse",
+                conversationId: "c-ttl",
+                cwd: tmpDir,
+                toolName: "run_command",
+                toolArgs: { CommandLine: "cargo test" }
+            });
+            assert.equal(initial?.smallImageKey, "gear");
+
+            // Add Cargo.toml while still within 30s TTL -> cached miss remains
+            fs.writeFileSync(path.join(tmpDir, "Cargo.toml"), "[package]\nname = \"demo\"\n");
+            now += 10_000;
+            const cached = await sm.handleHook({
+                event: "PreToolUse",
+                conversationId: "c-ttl",
+                cwd: tmpDir,
+                toolName: "run_command",
+                toolArgs: { CommandLine: "cargo test" }
+            });
+            assert.equal(cached?.smallImageKey, "gear");
+
+            // Advance past TTL -> manifest is re-scanned and Rust icon appears
+            now += 25_000;
+            const refreshed = await sm.handleHook({
+                event: "PreToolUse",
+                conversationId: "c-ttl",
+                cwd: tmpDir,
+                toolName: "run_command",
+                toolArgs: { CommandLine: "cargo test" }
+            });
+            assert.equal(refreshed?.smallImageKey, "rust");
+            assert.equal(refreshed?.smallImageText, "Rust");
+        } finally {
+            fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
         }
     });
 });
