@@ -13,10 +13,23 @@ import {
     getWorkspaceConfigPath,
     loadConfigFile,
     parseConfigOverridesFromEnv,
+    toPluginOverrides,
     toWorkspaceOverrides
 } from "./config.js";
-import { mapToolToAction, truncateRpcText, validateRpcButtonUrl } from "./sanitizer.js";
-import { getGitInfo, type GitInfo } from "./git.js";
+import {
+    isSensitiveFilename,
+    mapToolToAction,
+    truncateRpcText,
+    validateRpcButtonUrl
+} from "./sanitizer.js";
+import { buildBranchUrl, getGitInfo, type GitInfo } from "./git.js";
+import {
+    detectTechStackFromFilePath,
+    detectWorkspaceTechStack,
+    extractToolFilePath,
+    shouldUseTechStackIcons,
+    type TechStackInfo
+} from "./techstack.js";
 
 export const DEFAULT_WORKSPACE_KEY = "__default__";
 
@@ -32,6 +45,7 @@ export interface PresenceStateMachineOptions {
     globalConfig?: Partial<PluginConfig>;
     enableWorkspaceConfig?: boolean;
     configCacheTtlMs?: number;
+    techStackCacheTtlMs?: number;
 }
 
 interface SessionState {
@@ -51,6 +65,8 @@ interface WorkspaceContext {
     lastGitFetchTime: number;
     workspaceOverrides?: Partial<PluginConfig>;
     lastConfigFetchTime: number;
+    workspaceTechStack?: TechStackInfo;
+    lastTechStackFetchTime: number;
     startTimestamp?: number;
     peakActiveAgents: number;
     updatedAt: number;
@@ -74,6 +90,7 @@ export class PresenceStateMachine {
     private readonly envOverrides: Partial<PluginConfig>;
     private readonly enableWorkspaceConfig: boolean;
     private readonly configCacheTtlMs: number;
+    private readonly techStackCacheTtlMs: number;
     private readonly subagentTtlMs: number;
     private readonly now: () => number;
     private readonly sessions = new Map<string, SessionState>();
@@ -84,16 +101,17 @@ export class PresenceStateMachine {
 
     constructor(config: PluginConfig = DEFAULT_CONFIG, options: PresenceStateMachineOptions = {}) {
         this.baseConfig = options.globalConfig
-            ? { ...DEFAULT_CONFIG, ...options.globalConfig }
+            ? { ...DEFAULT_CONFIG, clientId: config.clientId, ...options.globalConfig }
             : config;
         this.envOverrides = options.env
-            ? toWorkspaceOverrides(parseConfigOverridesFromEnv(options.env))
+            ? toPluginOverrides(parseConfigOverridesFromEnv(options.env))
             : {};
         this.config = (options.globalConfig || options.env)
             ? { ...this.baseConfig, ...this.envOverrides }
             : config;
         this.enableWorkspaceConfig = options.enableWorkspaceConfig ?? true;
         this.configCacheTtlMs = options.configCacheTtlMs ?? 5000;
+        this.techStackCacheTtlMs = options.techStackCacheTtlMs ?? 30_000;
         this.subagentTtlMs = options.subagentTtlMs ?? DEFAULT_SUBAGENT_TTL_MS;
         this.now = options.now ?? (() => Date.now());
     }
@@ -303,6 +321,7 @@ export class PresenceStateMachine {
                 cwd: resolvedCwd ?? process.cwd(),
                 lastGitFetchTime: 0,
                 lastConfigFetchTime: 0,
+                lastTechStackFetchTime: 0,
                 peakActiveAgents: 0,
                 updatedAt: now
             };
@@ -557,23 +576,113 @@ export class PresenceStateMachine {
     }
 
     /**
-     * Formats repository action buttons for Discord Rich Presence.
-     * Enforces valid HTTP/HTTPS URL, max 512 URL length, max 32 label length, max 2 buttons.
+     * Resolves and caches the workspace manifest tech stack with techStackCacheTtlMs.
+     * Strictly skips DEFAULT_WORKSPACE_KEY so omitted cwd never scans process.cwd().
+     */
+    private getWorkspaceTechStack(
+        workspace: WorkspaceContext,
+        now: number = this.now()
+    ): TechStackInfo | undefined {
+        if (workspace.key === DEFAULT_WORKSPACE_KEY) {
+            return undefined;
+        }
+
+        if (
+            workspace.lastTechStackFetchTime === 0 ||
+            now - workspace.lastTechStackFetchTime > this.techStackCacheTtlMs
+        ) {
+            workspace.workspaceTechStack = detectWorkspaceTechStack(workspace.cwd);
+            workspace.lastTechStackFetchTime = now;
+        }
+
+        return workspace.workspaceTechStack;
+    }
+
+    /**
+     * Resolves the contextual tech stack icon for the current activity while suppressing
+     * both file-level and workspace-manifest detection on sensitive file operations.
+     */
+    private resolveActiveTechStack(
+        workspace: WorkspaceContext,
+        status: PresenceStatus,
+        effectiveConfig: PluginConfig,
+        profile: PrivacyProfile,
+        activeSession: SessionState | undefined,
+        now: number
+    ): { stack?: TechStackInfo; isSensitiveTarget: boolean } {
+        if (profile === "stealth" || !shouldUseTechStackIcons(effectiveConfig, profile)) {
+            return { isSensitiveTarget: false };
+        }
+
+        const slot = effectiveConfig.techStackIconSlot ?? "small";
+
+        if (status === PresenceStatus.EXECUTING_TOOL) {
+            const rawPath = extractToolFilePath(activeSession?.toolArgs);
+            if (rawPath && isSensitiveFilename(rawPath)) {
+                return { isSensitiveTarget: true };
+            }
+            return {
+                stack: detectTechStackFromFilePath(rawPath) ?? this.getWorkspaceTechStack(workspace, now),
+                isSensitiveTarget: false
+            };
+        }
+
+        if (
+            slot === "large" &&
+            (status === PresenceStatus.THINKING || status === PresenceStatus.WAITING_REVIEW)
+        ) {
+            return {
+                stack: this.getWorkspaceTechStack(workspace, now),
+                isSensitiveTarget: false
+            };
+        }
+
+        return { isSensitiveTarget: false };
+    }
+
+    /**
+     * Formats repository/branch and optional companion action buttons for Discord Rich Presence.
+     * Enforces valid HTTP/HTTPS URL, max 512 URL length, 2-32 label length, max 2 buttons.
      */
     private getButtons(
         workspace: WorkspaceContext,
         effectiveConfig: PluginConfig,
         profile: PrivacyProfile
     ): Array<{ label: string; url: string }> | undefined {
-        if (effectiveConfig.showRepoButton && profile !== "stealth" && workspace.gitInfo?.remoteUrl) {
-            const validUrl = validateRpcButtonUrl(workspace.gitInfo.remoteUrl);
-            const validLabel = truncateRpcText("View Repository", 32);
-            if (validUrl && validLabel) {
-                const buttons = [{ label: validLabel, url: validUrl }];
-                return buttons.slice(0, 2);
+        if (profile === "stealth") {
+            return undefined;
+        }
+
+        const buttons: Array<{ label: string; url: string }> = [];
+
+        if (effectiveConfig.showRepoButton && workspace.gitInfo?.remoteUrl) {
+            const showBranchUrl = effectiveConfig.showBranchUrl ?? true;
+            const branchUrl = showBranchUrl
+                ? buildBranchUrl(
+                      workspace.gitInfo.remoteUrl,
+                      workspace.gitInfo.branch,
+                      workspace.gitInfo.hasUpstream
+                  )
+                : undefined;
+
+            if (branchUrl) {
+                buttons.push({ label: "View Branch", url: branchUrl });
+            } else {
+                const rootUrl = validateRpcButtonUrl(workspace.gitInfo.remoteUrl);
+                if (rootUrl) {
+                    buttons.push({ label: "View Repository", url: rootUrl });
+                }
             }
         }
-        return undefined;
+
+        const customLabel = truncateRpcText(effectiveConfig.customButtonLabel, 32);
+        const trimmedCustomUrl = effectiveConfig.customButtonUrl?.trim();
+        const customUrl = trimmedCustomUrl ? validateRpcButtonUrl(trimmedCustomUrl) : undefined;
+        if (customLabel && customUrl) {
+            buttons.push({ label: customLabel, url: customUrl });
+        }
+
+        return buttons.length > 0 ? buttons.slice(0, 2) : undefined;
     }
 
     /**
@@ -656,11 +765,12 @@ export class PresenceStateMachine {
         }
 
         const { workspace, status } = winning;
+        const now = this.now();
         if (!workspace.startTimestamp) {
-            workspace.startTimestamp = this.now();
+            workspace.startTimestamp = now;
         }
 
-        const effectiveConfig = this.getEffectiveConfig(workspace);
+        const effectiveConfig = this.getEffectiveConfig(workspace, now);
         const profile = resolveEffectivePrivacyProfile(effectiveConfig);
 
         if (profile === "stealth") {
@@ -679,6 +789,7 @@ export class PresenceStateMachine {
         let details: string | undefined;
         let smallImageKey: string;
         let smallImageText: string;
+        let activeSession: SessionState | undefined;
 
         const subCount = this.countActiveSubagents(workspace.key);
 
@@ -692,7 +803,7 @@ export class PresenceStateMachine {
             }
 
             case PresenceStatus.EXECUTING_TOOL: {
-                const activeSession = this.getExecutingSession(workspace.key);
+                activeSession = this.getExecutingSession(workspace.key);
                 const action = mapToolToAction(
                     activeSession?.toolName || "",
                     activeSession?.toolArgs,
@@ -729,13 +840,38 @@ export class PresenceStateMachine {
                 return null;
         }
 
+        let largeImageKey = this.largeImageKey;
+        let largeImageText = this.largeImageText;
+
+        const slot = effectiveConfig.techStackIconSlot ?? "small";
+        const { stack: activeStack, isSensitiveTarget } = this.resolveActiveTechStack(
+            workspace,
+            status,
+            effectiveConfig,
+            profile,
+            activeSession,
+            now
+        );
+
+        if (activeStack && !isSensitiveTarget) {
+            if (slot === "large") {
+                largeImageKey = truncateRpcText(activeStack.assetKey, 32) ?? this.largeImageKey;
+                largeImageText =
+                    truncateRpcText(`${activeStack.label} — ${this.largeImageText}`, 128) ??
+                    this.largeImageText;
+            } else if (status === PresenceStatus.EXECUTING_TOOL) {
+                smallImageKey = truncateRpcText(activeStack.assetKey, 32) ?? "gear";
+                smallImageText = truncateRpcText(activeStack.label, 128) ?? "Executing tool";
+            }
+        }
+
         const party = this.buildPartyMetrics(workspace, status, subCount);
         const activity: PresenceActivity = {
             details: truncateRpcText(details, 128),
             state: this.formatState(workspace, status),
             startTimestamp: workspace.startTimestamp,
-            largeImageKey: this.largeImageKey,
-            largeImageText: truncateRpcText(this.largeImageText, 128),
+            largeImageKey,
+            largeImageText: truncateRpcText(largeImageText, 128),
             smallImageKey,
             smallImageText: truncateRpcText(smallImageText, 128),
             buttons: this.getButtons(workspace, effectiveConfig, profile)

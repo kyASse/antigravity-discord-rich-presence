@@ -185,4 +185,101 @@ describe("Persistent Config Loader", () => {
             fs.rmSync(tmpDir, { recursive: true, force: true });
         }
     });
+
+    it("parses and validates Stage 4 fields in JSON config files without dropping valid siblings", () => {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "config-stage4-json-"));
+        try {
+            const validPath = path.join(tmpDir, "valid.json");
+            fs.writeFileSync(
+                validPath,
+                JSON.stringify({
+                    techStackIcons: false,
+                    techStackIconSlot: "LARGE",
+                    showBranchUrl: false,
+                    customButtonLabel: "  Project Docs  ",
+                    customButtonUrl: " https://docs.example.com "
+                }),
+                "utf-8"
+            );
+            assert.deepEqual(loadConfigFile(validPath), {
+                techStackIcons: false,
+                techStackIconSlot: "large",
+                showBranchUrl: false,
+                customButtonLabel: "Project Docs",
+                customButtonUrl: "https://docs.example.com"
+            });
+
+            const partialPath = path.join(tmpDir, "partial.json");
+            fs.writeFileSync(
+                partialPath,
+                JSON.stringify({
+                    techStackIcons: "invalid",
+                    techStackIconSlot: 42,
+                    showBranchUrl: "yes",
+                    customButtonLabel: "   ",
+                    customButtonUrl: "https://valid.example.com"
+                }),
+                "utf-8"
+            );
+            assert.deepEqual(loadConfigFile(partialPath), {
+                customButtonUrl: "https://valid.example.com"
+            });
+        } finally {
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+    });
+
+    it("enforces Env > Workspace > Global > DEFAULT_CONFIG precedence for Stage 4 fields", () => {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "config-stage4-prec-"));
+        try {
+            const globalPath = path.join(tmpDir, "global.json");
+            const workspaceDir = path.join(tmpDir, "workspace");
+            const workspaceConfigPath = getWorkspaceConfigPath(workspaceDir);
+            fs.mkdirSync(path.dirname(workspaceConfigPath), { recursive: true });
+
+            fs.writeFileSync(
+                globalPath,
+                JSON.stringify({
+                    techStackIcons: false,
+                    techStackIconSlot: "large",
+                    showBranchUrl: false,
+                    customButtonLabel: "Global Docs",
+                    customButtonUrl: "https://global.example.com"
+                }),
+                "utf-8"
+            );
+            fs.writeFileSync(
+                workspaceConfigPath,
+                JSON.stringify({
+                    techStackIcons: "auto",
+                    showBranchUrl: true,
+                    customButtonLabel: "Workspace Docs"
+                }),
+                "utf-8"
+            );
+
+            const daemonLoaded = loadDaemonConfig({
+                globalConfigPath: globalPath,
+                env: {
+                    AGY_DISCORD_TECH_STACK_ICON_SLOT: "small",
+                    AGY_DISCORD_CUSTOM_BUTTON_URL: "https://env.example.com",
+                    AGY_DISCORD_SHOW_BRANCH_URL: "invalid"
+                }
+            });
+
+            const effective = resolveWorkspaceConfig({
+                baseConfig: daemonLoaded.config,
+                cwd: workspaceDir,
+                envOverrides: daemonLoaded.envOverrides
+            });
+
+            assert.equal(effective.techStackIcons, "auto");
+            assert.equal(effective.techStackIconSlot, "small");
+            assert.equal(effective.showBranchUrl, true);
+            assert.equal(effective.customButtonLabel, "Workspace Docs");
+            assert.equal(effective.customButtonUrl, "https://env.example.com");
+        } finally {
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+    });
 });

@@ -29,6 +29,8 @@ export interface PresenceActivity {
 }
 
 export type PrivacyProfile = "stealth" | "balanced" | "showcase";
+export type TechStackIconsSetting = "auto" | boolean;
+export type TechStackIconSlot = "small" | "large";
 
 export interface PluginConfig {
     clientId: string;
@@ -36,6 +38,11 @@ export interface PluginConfig {
     privacyProfile: PrivacyProfile;
     idleTimeoutSeconds: number;
     showRepoButton: boolean;
+    techStackIcons?: TechStackIconsSetting;
+    techStackIconSlot?: TechStackIconSlot;
+    showBranchUrl?: boolean;
+    customButtonLabel?: string;
+    customButtonUrl?: string;
 }
 
 export const DEFAULT_CONFIG: PluginConfig = {
@@ -43,8 +50,48 @@ export const DEFAULT_CONFIG: PluginConfig = {
     privacyMode: false,
     privacyProfile: "balanced",
     idleTimeoutSeconds: 300,
-    showRepoButton: true
+    showRepoButton: true,
+    techStackIcons: "auto",
+    techStackIconSlot: "small",
+    showBranchUrl: true
 };
+
+/**
+ * Parses a raw tech stack icons setting into `"auto"` or a boolean, or undefined if invalid.
+ */
+export function parseTechStackIcons(raw: unknown): TechStackIconsSetting | undefined {
+    if (typeof raw === "boolean") {
+        return raw;
+    }
+    if (typeof raw !== "string") {
+        return undefined;
+    }
+    const normalized = raw.trim().toLowerCase();
+    if (normalized === "auto") {
+        return "auto";
+    }
+    if (normalized === "true" || normalized === "1") {
+        return true;
+    }
+    if (normalized === "false" || normalized === "0") {
+        return false;
+    }
+    return undefined;
+}
+
+/**
+ * Parses a raw tech stack icon slot into `"small"` or `"large"`, or undefined if invalid.
+ */
+export function parseTechStackIconSlot(raw: unknown): TechStackIconSlot | undefined {
+    if (typeof raw !== "string") {
+        return undefined;
+    }
+    const normalized = raw.trim().toLowerCase();
+    if (normalized === "small" || normalized === "large") {
+        return normalized;
+    }
+    return undefined;
+}
 
 /**
  * Parses a raw privacy profile string into a canonical PrivacyProfile, or undefined if invalid.
@@ -87,18 +134,20 @@ function parseBoolean(raw: string | undefined, fallback: boolean): boolean {
     return fallback;
 }
 
+function parseNonEmptyString(raw: string | undefined): string | undefined {
+    if (typeof raw !== "string") {
+        return undefined;
+    }
+    const trimmed = raw.trim();
+    return trimmed.length > 0 ? trimmed : undefined;
+}
+
 /**
  * Loads PluginConfig from environment variables (AGY_DISCORD_*), safely falling back
  * to DEFAULT_CONFIG values when variables are unset, empty, or invalid.
  */
 export function loadConfigFromEnv(env: NodeJS.ProcessEnv = process.env): PluginConfig {
-    let clientId = DEFAULT_CONFIG.clientId;
-    if (env.AGY_DISCORD_CLIENT_ID) {
-        const trimmed = env.AGY_DISCORD_CLIENT_ID.trim();
-        if (trimmed.length > 0) {
-            clientId = trimmed;
-        }
-    }
+    const clientId = parseNonEmptyString(env.AGY_DISCORD_CLIENT_ID) ?? DEFAULT_CONFIG.clientId;
 
     let idleTimeoutSeconds = DEFAULT_CONFIG.idleTimeoutSeconds;
     if (env.AGY_DISCORD_IDLE_TIMEOUT) {
@@ -120,13 +169,28 @@ export function loadConfigFromEnv(env: NodeJS.ProcessEnv = process.env): PluginC
         privacyProfile = privacyMode ? "stealth" : DEFAULT_CONFIG.privacyProfile;
     }
 
-    return {
+    const config: PluginConfig = {
         clientId,
         privacyMode,
         privacyProfile,
         idleTimeoutSeconds,
-        showRepoButton: parseBoolean(env.AGY_DISCORD_SHOW_REPO_BUTTON, DEFAULT_CONFIG.showRepoButton)
+        showRepoButton: parseBoolean(env.AGY_DISCORD_SHOW_REPO_BUTTON, DEFAULT_CONFIG.showRepoButton),
+        techStackIcons: parseTechStackIcons(env.AGY_DISCORD_TECH_STACK_ICONS) ?? DEFAULT_CONFIG.techStackIcons,
+        techStackIconSlot: parseTechStackIconSlot(env.AGY_DISCORD_TECH_STACK_ICON_SLOT) ?? DEFAULT_CONFIG.techStackIconSlot,
+        showBranchUrl: parseBoolean(env.AGY_DISCORD_SHOW_BRANCH_URL, DEFAULT_CONFIG.showBranchUrl ?? true)
     };
+
+    const customButtonLabel = parseNonEmptyString(env.AGY_DISCORD_CUSTOM_BUTTON_LABEL);
+    if (customButtonLabel !== undefined) {
+        config.customButtonLabel = customButtonLabel;
+    }
+
+    const customButtonUrl = parseNonEmptyString(env.AGY_DISCORD_CUSTOM_BUTTON_URL);
+    if (customButtonUrl !== undefined) {
+        config.customButtonUrl = customButtonUrl;
+    }
+
+    return config;
 }
 
 export const DEFAULT_SUBAGENT_TTL_MS = 600_000;

@@ -109,7 +109,12 @@ The plugin works out of the box with zero configuration. Settings are resolved u
 | `AGY_DISCORD_IDLE_TIMEOUT` | `number` | `300` | Inactivity idle timeout in seconds (default: 5 minutes) |
 | `AGY_DISCORD_WATCHDOG_TIMEOUT` | `number` | `1800` | Watchdog inactivity shutdown timeout in seconds *(daemon-level)* |
 | `AGY_DISCORD_SUBAGENT_TTL` | `number` | `600` | Orphaned subagent expiry TTL in seconds *(daemon-level, default: 10 minutes)* |
-| `AGY_DISCORD_SHOW_REPO_BUTTON` | `boolean` | `true` | Show clickable "View Repository" action button |
+| `AGY_DISCORD_SHOW_REPO_BUTTON` | `boolean` | `true` | Show clickable Git action button (`"View Branch"` or `"View Repository"`) |
+| `AGY_DISCORD_SHOW_BRANCH_URL` | `boolean` | `true` | Link Button 1 directly to the tracked branch (`"View Branch"`) when an upstream exists on GitHub, GitLab, or Bitbucket; falls back to root `"View Repository"` otherwise |
+| `AGY_DISCORD_CUSTOM_BUTTON_LABEL` | `string` | *(optional)* | Companion Button 2 label (2–32 chars, truncated to 32); requires `AGY_DISCORD_CUSTOM_BUTTON_URL` |
+| `AGY_DISCORD_CUSTOM_BUTTON_URL` | `string` | *(optional)* | Companion Button 2 destination URL (`http:`/`https:`, max 512 chars); requires `AGY_DISCORD_CUSTOM_BUTTON_LABEL` |
+| `AGY_DISCORD_TECH_STACK_ICONS` | `"auto" \| boolean` | `"auto"` | Contextual tech stack icons (`"auto"` enables for default `clientId` and disables for custom `clientId`; `true`/`false` force on/off) |
+| `AGY_DISCORD_TECH_STACK_ICON_SLOT` | `"small" \| "large"` | `"small"` | Where to display detected tech stack icons (`"small"` badge during tool execution, or `"large"` main image) |
 | `AGY_AUTO_SPAWN` | `boolean` | `true` | Set to `false` to disable auto-spawning the daemon |
 | `AGY_IPC_PATH` | `string` | Auto-detected | Custom IPC pipe or socket path |
 
@@ -128,17 +133,24 @@ Example JSON configuration:
   "privacyProfile": "balanced",
   "idleTimeoutSeconds": 300,
   "showRepoButton": true,
+  "showBranchUrl": true,
+  "customButtonLabel": "Docs",
+  "customButtonUrl": "https://example.com/docs",
+  "techStackIcons": "auto",
+  "techStackIconSlot": "small",
   "watchdogTimeoutSeconds": 1800,
   "subagentTtlSeconds": 600
 }
 ```
 
 > [!NOTE]
-> **Daemon-Level vs. Workspace-Level Keys:** `clientId`, `watchdogTimeoutSeconds`, and `subagentTtlSeconds` apply at daemon startup (from Global Config and Environment Variables) and are ignored if placed in `.agents/discord-rpc.json`. Workspace configs can override `privacyProfile`, `privacyMode`, `showRepoButton`, and `idleTimeoutSeconds` independently per repository. Missing or malformed JSON files are safely ignored.
+> **Daemon-Level vs. Workspace-Level Keys:** `clientId`, `watchdogTimeoutSeconds`, and `subagentTtlSeconds` apply at daemon startup (from Global Config and Environment Variables) and are ignored if placed in `.agents/discord-rpc.json`. Both Global Config (`~/.gemini/antigravity-discord-rpc.json`) and Workspace Configs (`.agents/discord-rpc.json`) support `privacyProfile`, `privacyMode`, `idleTimeoutSeconds`, `showRepoButton`, `showBranchUrl`, `customButtonLabel`, `customButtonUrl`, `techStackIcons`, and `techStackIconSlot`, allowing per-repository customization. Missing or malformed JSON files are safely ignored.
 
 ### Custom `AGY_DISCORD_CLIENT_ID` Asset Checklist
 
 If you use your own Discord Application ID via `AGY_DISCORD_CLIENT_ID` (or `"clientId"` in global config), upload the following **Rich Presence Art Asset** keys in the [Discord Developer Portal](https://discord.com/developers/applications) under **Rich Presence → Art Assets** so all status icons render properly:
+
+#### Mandatory Core Asset Keys
 
 - [ ] `antigravity` *(Large image — main Antigravity icon)*
 - [ ] `brain` *(Small image — `THINKING` state)*
@@ -146,8 +158,40 @@ If you use your own Discord Application ID via `AGY_DISCORD_CLIENT_ID` (or `"cli
 - [ ] `hourglass` *(Small image — `WAITING_REVIEW` state)*
 - [ ] `zzz` *(Small image — `IDLE` state)*
 
+#### Optional Tech Stack Asset Keys
+
 > [!NOTE]
-> **Action Buttons on Your Own Profile:** Discord Desktop intentionally disables clicking Rich Presence action buttons (such as "View Repository") when viewing your own profile preview. Other Discord users viewing your profile can click these buttons normally.
+> When using a custom `AGY_DISCORD_CLIENT_ID` (`clientId`), `techStackIcons: "auto"` (the default) **automatically disables tech stack icons** and falls back to the core `gear` / `antigravity` assets so missing icons never render blank. After uploading the desired keys below to your custom Discord Application, explicitly set `"techStackIcons": true` in JSON config or `AGY_DISCORD_TECH_STACK_ICONS=true` in your environment to enable them.
+
+| Uploaded | Asset Key | Label | File Extensions / Manifest Triggers |
+| :---: | :--- | :--- | :--- |
+| [ ] | `typescript` | `TypeScript` | `.ts`, `.tsx`, `.mts`, `.cts`, `tsconfig.json` |
+| [ ] | `javascript` | `JavaScript` | `.js`, `.jsx`, `.mjs`, `.cjs`, `package.json` |
+| [ ] | `python` | `Python` | `.py`, `.pyw`, `.pyi`, `pyproject.toml`, `requirements.txt`, `Pipfile`, `setup.py` |
+| [ ] | `rust` | `Rust` | `.rs`, `Cargo.toml` |
+| [ ] | `go` | `Go` | `.go`, `go.mod` |
+| [ ] | `java` | `Java` | `.java`, `pom.xml`, `build.gradle` |
+| [ ] | `kotlin` | `Kotlin` | `.kt`, `.kts`, `build.gradle.kts` |
+| [ ] | `dart` | `Dart` | `.dart`, `pubspec.yaml` |
+| [ ] | `csharp` | `C#` | `.cs` |
+| [ ] | `cpp` | `C++` | `.cpp`, `.cc`, `.cxx`, `.hpp`, `.hh`, `.hxx`, `CMakeLists.txt` |
+| [ ] | `c_lang` | `C Language` | `.c`, `.h` |
+| [ ] | `ruby` | `Ruby` | `.rb`, `.rake`, `Gemfile` |
+| [ ] | `php` | `PHP` | `.php`, `composer.json` |
+| [ ] | `swift` | `Swift` | `.swift`, `Package.swift` |
+| [ ] | `html` | `HTML` | `.html`, `.htm` |
+| [ ] | `css` | `CSS` | `.css`, `.scss`, `.sass`, `.less` |
+| [ ] | `vue` | `Vue` | `.vue` |
+| [ ] | `svelte` | `Svelte` | `.svelte` |
+| [ ] | `json` | `JSON` | `.json`, `.jsonc`, `.json5` |
+| [ ] | `yaml` | `YAML` | `.yml`, `.yaml` |
+| [ ] | `markdown` | `Markdown` | `.md`, `.mdx` |
+| [ ] | `shell` | `Shell` | `.sh`, `.bash`, `.zsh`, `.ps1`, `.psm1`, `.bat`, `.cmd` |
+| [ ] | `sql` | `SQL` | `.sql` |
+| [ ] | `docker` | `Docker` | `Dockerfile`, `Dockerfile.*`, `docker-compose.yml`, `docker-compose.yaml`, `compose.yml`, `compose.yaml`, `.dockerfile` |
+
+> [!NOTE]
+> **Action Buttons on Your Own Profile:** Discord Desktop intentionally disables clicking Rich Presence action buttons—both Git links (`"View Repository"` / `"View Branch"`) and custom companion buttons (`customButtonLabel` / `customButtonUrl`)—when viewing your own profile preview. Other Discord users viewing your profile can click these buttons normally.
 
 ---
 

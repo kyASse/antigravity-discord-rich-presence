@@ -5,6 +5,8 @@ import {
     DEFAULT_CONFIG,
     DEFAULT_SUBAGENT_TTL_MS,
     parsePrivacyProfile,
+    parseTechStackIcons,
+    parseTechStackIconSlot,
     type PluginConfig
 } from "./types.js";
 
@@ -55,8 +57,11 @@ function normalizePrivacyLayer(
     }
 }
 
-function parseOptionalBoolean(raw: string | undefined): boolean | undefined {
-    if (raw === undefined) {
+function parseOptionalBoolean(raw: unknown, allowString = true): boolean | undefined {
+    if (typeof raw === "boolean") {
+        return raw;
+    }
+    if (!allowString || typeof raw !== "string") {
         return undefined;
     }
     const trimmed = raw.trim().toLowerCase();
@@ -69,6 +74,14 @@ function parseOptionalBoolean(raw: string | undefined): boolean | undefined {
     return undefined;
 }
 
+function parseOptionalNonEmptyString(raw: unknown): string | undefined {
+    if (typeof raw !== "string") {
+        return undefined;
+    }
+    const trimmed = raw.trim();
+    return trimmed.length > 0 ? trimmed : undefined;
+}
+
 function parseOptionalPositiveInt(raw: string | undefined): number | undefined {
     const trimmed = raw?.trim();
     if (trimmed && /^\d+$/.test(trimmed)) {
@@ -78,6 +91,65 @@ function parseOptionalPositiveInt(raw: string | undefined): number | undefined {
         }
     }
     return undefined;
+}
+
+interface RawPluginOverrideFields {
+    clientId?: unknown;
+    privacyProfile?: unknown;
+    privacyMode?: unknown;
+    showRepoButton?: unknown;
+    techStackIcons?: unknown;
+    techStackIconSlot?: unknown;
+    showBranchUrl?: unknown;
+    customButtonLabel?: unknown;
+    customButtonUrl?: unknown;
+}
+
+function assignCommonPluginOverrides(
+    target: ConfigOverrides,
+    raw: RawPluginOverrideFields,
+    allowStringBooleans: boolean
+): void {
+    const clientId = parseOptionalNonEmptyString(raw.clientId);
+    if (clientId !== undefined) {
+        target.clientId = clientId;
+    }
+
+    normalizePrivacyLayer(
+        target,
+        raw.privacyProfile,
+        parseOptionalBoolean(raw.privacyMode, allowStringBooleans)
+    );
+
+    const showRepoButton = parseOptionalBoolean(raw.showRepoButton, allowStringBooleans);
+    if (showRepoButton !== undefined) {
+        target.showRepoButton = showRepoButton;
+    }
+
+    const techStackIcons = parseTechStackIcons(raw.techStackIcons);
+    if (techStackIcons !== undefined) {
+        target.techStackIcons = techStackIcons;
+    }
+
+    const techStackIconSlot = parseTechStackIconSlot(raw.techStackIconSlot);
+    if (techStackIconSlot !== undefined) {
+        target.techStackIconSlot = techStackIconSlot;
+    }
+
+    const showBranchUrl = parseOptionalBoolean(raw.showBranchUrl, allowStringBooleans);
+    if (showBranchUrl !== undefined) {
+        target.showBranchUrl = showBranchUrl;
+    }
+
+    const customButtonLabel = parseOptionalNonEmptyString(raw.customButtonLabel);
+    if (customButtonLabel !== undefined) {
+        target.customButtonLabel = customButtonLabel;
+    }
+
+    const customButtonUrl = parseOptionalNonEmptyString(raw.customButtonUrl);
+    if (customButtonUrl !== undefined) {
+        target.customButtonUrl = customButtonUrl;
+    }
 }
 
 /**
@@ -95,11 +167,7 @@ export function loadConfigFile(filePath: string): ConfigOverrides {
         const data = parsed as Record<string, unknown>;
         const overrides: ConfigOverrides = {};
 
-        if (typeof data.clientId === "string" && data.clientId.trim().length > 0) {
-            overrides.clientId = data.clientId.trim();
-        }
-
-        normalizePrivacyLayer(overrides, data.privacyProfile, data.privacyMode);
+        assignCommonPluginOverrides(overrides, data, false);
 
         if (
             typeof data.idleTimeoutSeconds === "number" &&
@@ -107,10 +175,6 @@ export function loadConfigFile(filePath: string): ConfigOverrides {
             data.idleTimeoutSeconds > 0
         ) {
             overrides.idleTimeoutSeconds = data.idleTimeoutSeconds;
-        }
-
-        if (typeof data.showRepoButton === "boolean") {
-            overrides.showRepoButton = data.showRepoButton;
         }
 
         if (
@@ -141,24 +205,25 @@ export function loadConfigFile(filePath: string): ConfigOverrides {
 export function parseConfigOverridesFromEnv(env: NodeJS.ProcessEnv = process.env): ConfigOverrides {
     const overrides: ConfigOverrides = {};
 
-    if (env.AGY_DISCORD_CLIENT_ID) {
-        const trimmed = env.AGY_DISCORD_CLIENT_ID.trim();
-        if (trimmed.length > 0) {
-            overrides.clientId = trimmed;
-        }
-    }
-
-    const privacyMode = parseOptionalBoolean(env.AGY_DISCORD_PRIVACY_MODE);
-    normalizePrivacyLayer(overrides, env.AGY_DISCORD_PRIVACY_PROFILE, privacyMode);
+    assignCommonPluginOverrides(
+        overrides,
+        {
+            clientId: env.AGY_DISCORD_CLIENT_ID,
+            privacyProfile: env.AGY_DISCORD_PRIVACY_PROFILE,
+            privacyMode: env.AGY_DISCORD_PRIVACY_MODE,
+            showRepoButton: env.AGY_DISCORD_SHOW_REPO_BUTTON,
+            techStackIcons: env.AGY_DISCORD_TECH_STACK_ICONS,
+            techStackIconSlot: env.AGY_DISCORD_TECH_STACK_ICON_SLOT,
+            showBranchUrl: env.AGY_DISCORD_SHOW_BRANCH_URL,
+            customButtonLabel: env.AGY_DISCORD_CUSTOM_BUTTON_LABEL,
+            customButtonUrl: env.AGY_DISCORD_CUSTOM_BUTTON_URL
+        },
+        true
+    );
 
     const idleTimeoutSeconds = parseOptionalPositiveInt(env.AGY_DISCORD_IDLE_TIMEOUT);
     if (idleTimeoutSeconds !== undefined) {
         overrides.idleTimeoutSeconds = idleTimeoutSeconds;
-    }
-
-    const showRepoButton = parseOptionalBoolean(env.AGY_DISCORD_SHOW_REPO_BUTTON);
-    if (showRepoButton !== undefined) {
-        overrides.showRepoButton = showRepoButton;
     }
 
     const watchdogTimeoutSeconds = parseOptionalPositiveInt(env.AGY_DISCORD_WATCHDOG_TIMEOUT);
@@ -174,27 +239,33 @@ export function parseConfigOverridesFromEnv(env: NodeJS.ProcessEnv = process.env
     return overrides;
 }
 
+const WORKSPACE_OVERRIDE_KEYS = [
+    "privacyProfile",
+    "privacyMode",
+    "idleTimeoutSeconds",
+    "showRepoButton",
+    "techStackIcons",
+    "techStackIconSlot",
+    "showBranchUrl",
+    "customButtonLabel",
+    "customButtonUrl"
+] as const;
+
 /**
  * Filters config overrides to fields allowed at the workspace (.agents/discord-rpc.json) scope.
  */
 export function toWorkspaceOverrides(overrides: ConfigOverrides): Partial<PluginConfig> {
     const result: Partial<PluginConfig> = {};
-    if (overrides.privacyProfile !== undefined) {
-        result.privacyProfile = overrides.privacyProfile;
-    }
-    if (overrides.privacyMode !== undefined) {
-        result.privacyMode = overrides.privacyMode;
-    }
-    if (overrides.idleTimeoutSeconds !== undefined) {
-        result.idleTimeoutSeconds = overrides.idleTimeoutSeconds;
-    }
-    if (overrides.showRepoButton !== undefined) {
-        result.showRepoButton = overrides.showRepoButton;
+    for (const key of WORKSPACE_OVERRIDE_KEYS) {
+        const value = overrides[key];
+        if (value !== undefined) {
+            (result as Record<string, unknown>)[key] = value;
+        }
     }
     return result;
 }
 
-function toPluginOverrides(overrides: ConfigOverrides): Partial<PluginConfig> {
+export function toPluginOverrides(overrides: ConfigOverrides): Partial<PluginConfig> {
     const result = toWorkspaceOverrides(overrides);
     if (overrides.clientId !== undefined) {
         result.clientId = overrides.clientId;
