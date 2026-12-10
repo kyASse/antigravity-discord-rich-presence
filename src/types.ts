@@ -43,6 +43,21 @@ export interface PluginConfig {
     showBranchUrl?: boolean;
     customButtonLabel?: string;
     customButtonUrl?: string;
+    webhookUrl?: string;
+    notifyMinSeconds?: number;
+}
+
+export interface CompletedTurnSummary {
+    workspaceKey: string;
+    privacyProfile: PrivacyProfile;
+    durationSeconds: number;
+    toolCalls: number;
+    peakAgents: number;
+    completedAt: number;
+    repoName?: string;
+    branch?: string;
+    repoUrl?: string;
+    webhookUrl?: string;
 }
 
 export const DEFAULT_CONFIG: PluginConfig = {
@@ -53,7 +68,8 @@ export const DEFAULT_CONFIG: PluginConfig = {
     showRepoButton: true,
     techStackIcons: "auto",
     techStackIconSlot: "small",
-    showBranchUrl: true
+    showBranchUrl: true,
+    notifyMinSeconds: 180
 };
 
 /**
@@ -177,7 +193,8 @@ export function loadConfigFromEnv(env: NodeJS.ProcessEnv = process.env): PluginC
         showRepoButton: parseBoolean(env.AGY_DISCORD_SHOW_REPO_BUTTON, DEFAULT_CONFIG.showRepoButton),
         techStackIcons: parseTechStackIcons(env.AGY_DISCORD_TECH_STACK_ICONS) ?? DEFAULT_CONFIG.techStackIcons,
         techStackIconSlot: parseTechStackIconSlot(env.AGY_DISCORD_TECH_STACK_ICON_SLOT) ?? DEFAULT_CONFIG.techStackIconSlot,
-        showBranchUrl: parseBoolean(env.AGY_DISCORD_SHOW_BRANCH_URL, DEFAULT_CONFIG.showBranchUrl ?? true)
+        showBranchUrl: parseBoolean(env.AGY_DISCORD_SHOW_BRANCH_URL, DEFAULT_CONFIG.showBranchUrl ?? true),
+        notifyMinSeconds: parsePositiveInt(env.AGY_DISCORD_NOTIFY_MIN_SECONDS) ?? DEFAULT_CONFIG.notifyMinSeconds
     };
 
     const customButtonLabel = parseNonEmptyString(env.AGY_DISCORD_CUSTOM_BUTTON_LABEL);
@@ -190,20 +207,30 @@ export function loadConfigFromEnv(env: NodeJS.ProcessEnv = process.env): PluginC
         config.customButtonUrl = customButtonUrl;
     }
 
+    const webhookUrl = parseNonEmptyString(env.AGY_DISCORD_WEBHOOK_URL);
+    if (webhookUrl !== undefined) {
+        config.webhookUrl = webhookUrl;
+    }
+
     return config;
 }
 
 export const DEFAULT_SUBAGENT_TTL_MS = 600_000;
 
-function parsePositiveSecondsMs(raw: string | undefined, fallbackMs: number): number {
+function parsePositiveInt(raw: string | undefined): number | undefined {
     const trimmed = raw?.trim();
     if (trimmed && /^\d+$/.test(trimmed)) {
         const parsed = Number.parseInt(trimmed, 10);
         if (Number.isFinite(parsed) && parsed > 0) {
-            return parsed * 1000;
+            return parsed;
         }
     }
-    return fallbackMs;
+    return undefined;
+}
+
+function parsePositiveSecondsMs(raw: string | undefined, fallbackMs: number): number {
+    const parsed = parsePositiveInt(raw);
+    return parsed !== undefined ? parsed * 1000 : fallbackMs;
 }
 
 /**
