@@ -4,6 +4,7 @@ import {
     DEFAULT_CONFIG,
     DEFAULT_SUBAGENT_TTL_MS,
     resolveEffectivePrivacyProfile,
+    type CompletedTurnSummary,
     type HookPayload,
     type PresenceActivity,
     type PluginConfig,
@@ -46,6 +47,7 @@ export interface PresenceStateMachineOptions {
     enableWorkspaceConfig?: boolean;
     configCacheTtlMs?: number;
     techStackCacheTtlMs?: number;
+    onTurnCompleted?: (summary: CompletedTurnSummary) => void;
 }
 
 interface SessionState {
@@ -69,6 +71,9 @@ interface WorkspaceContext {
     lastTechStackFetchTime: number;
     startTimestamp?: number;
     peakActiveAgents: number;
+    turnStartedAt?: number;
+    turnToolCount: number;
+    turnPeakAgents: number;
     updatedAt: number;
 }
 
@@ -93,6 +98,7 @@ export class PresenceStateMachine {
     private readonly techStackCacheTtlMs: number;
     private readonly subagentTtlMs: number;
     private readonly now: () => number;
+    private readonly onTurnCompleted?: (summary: CompletedTurnSummary) => void;
     private readonly sessions = new Map<string, SessionState>();
     private readonly workspaces = new Map<string, WorkspaceContext>();
 
@@ -114,6 +120,7 @@ export class PresenceStateMachine {
         this.techStackCacheTtlMs = options.techStackCacheTtlMs ?? 30_000;
         this.subagentTtlMs = options.subagentTtlMs ?? DEFAULT_SUBAGENT_TTL_MS;
         this.now = options.now ?? (() => Date.now());
+        this.onTurnCompleted = options.onTurnCompleted;
     }
 
     private getWorkspaceStatus(workspaceKey: string): PresenceStatus {
@@ -215,23 +222,82 @@ export class PresenceStateMachine {
         for (const workspaceKey of affectedWorkspaces) {
             const ws = this.workspaces.get(workspaceKey);
             if (ws) {
-                this.syncWorkspaceLifecycle(ws);
+                this.syncWorkspaceLifecycle(ws, now);
             }
         }
 
         return prunedCount;
     }
 
-    private syncWorkspaceLifecycle(ws: WorkspaceContext): void {
+    private resetTurnMetrics(ws: WorkspaceContext): void {
+        ws.turnStartedAt = undefined;
+        ws.turnToolCount = 0;
+        ws.turnPeakAgents = 0;
+    }
+
+    private ensureTurnStarted(ws: WorkspaceContext, now: number): void {
+        if (ws.turnStartedAt === undefined) {
+            ws.turnStartedAt = now;
+            ws.turnToolCount = 0;
+            ws.turnPeakAgents = 0;
+        }
+    }
+
+    private syncWorkspaceLifecycle(ws: WorkspaceContext, now: number = this.now()): void {
         const wsStatus = this.getWorkspaceStatus(ws.key);
         if (wsStatus === PresenceStatus.STOPPED) {
             ws.startTimestamp = undefined;
             ws.peakActiveAgents = 0;
-        } else if (
+            this.resetTurnMetrics(ws);
+            return;
+        }
+
+        if (
             this.countActiveSubagents(ws.key) === 0 ||
             (wsStatus !== PresenceStatus.THINKING && wsStatus !== PresenceStatus.EXECUTING_TOOL)
         ) {
             ws.peakActiveAgents = 0;
+        }
+
+        if (wsStatus === PresenceStatus.WAITING_REVIEW && ws.turnStartedAt !== undefined) {
+            const durationSeconds = Math.max(0, Math.floor((now - ws.turnStartedAt) / 1000));
+            const toolCalls = ws.turnToolCount;
+            const peakAgents = ws.turnPeakAgents;
+
+            this.resetTurnMetrics(ws);
+
+            if (!this.onTurnCompleted) {
+                return;
+            }
+
+            const effectiveConfig = this.getEffectiveConfig(ws, now);
+            const minSeconds = effectiveConfig.notifyMinSeconds ?? DEFAULT_CONFIG.notifyMinSeconds ?? 180;
+
+            if (durationSeconds >= minSeconds) {
+                const privacyProfile = resolveEffectivePrivacyProfile(effectiveConfig);
+                const summary: CompletedTurnSummary = {
+                    workspaceKey: ws.key,
+                    privacyProfile,
+                    durationSeconds,
+                    toolCalls,
+                    peakAgents,
+                    completedAt: now,
+                    webhookUrl: effectiveConfig.webhookUrl
+                };
+
+                if (privacyProfile !== "stealth") {
+                    summary.repoName =
+                        ws.gitInfo?.repoName || (ws.cwd ? path.basename(ws.cwd) : undefined);
+                    summary.branch = ws.gitInfo?.branch;
+                    summary.repoUrl = this.resolveRepoButtonUrl(ws, effectiveConfig)?.url;
+                }
+
+                try {
+                    this.onTurnCompleted(summary);
+                } catch {
+                    // Ignore listener errors so state transitions and RPC updates remain resilient
+                }
+            }
         }
     }
 
@@ -323,6 +389,8 @@ export class PresenceStateMachine {
                 lastConfigFetchTime: 0,
                 lastTechStackFetchTime: 0,
                 peakActiveAgents: 0,
+                turnToolCount: 0,
+                turnPeakAgents: 0,
                 updatedAt: now
             };
             this.workspaces.set(targetWorkspaceKey, workspace);
@@ -366,7 +434,16 @@ export class PresenceStateMachine {
         session.updatedAt = now;
 
         switch (payload.event) {
-            case "SessionStart":
+            case "SessionStart": {
+                session.status = PresenceStatus.THINKING;
+                session.toolName = undefined;
+                session.toolArgs = undefined;
+                if (!workspace.startTimestamp) {
+                    workspace.startTimestamp = now;
+                }
+                break;
+            }
+
             case "PreInvocation": {
                 session.status = PresenceStatus.THINKING;
                 session.toolName = undefined;
@@ -374,6 +451,7 @@ export class PresenceStateMachine {
                 if (!workspace.startTimestamp) {
                     workspace.startTimestamp = now;
                 }
+                this.ensureTurnStarted(workspace, now);
                 break;
             }
 
@@ -384,6 +462,8 @@ export class PresenceStateMachine {
                 if (!workspace.startTimestamp) {
                     workspace.startTimestamp = now;
                 }
+                this.ensureTurnStarted(workspace, now);
+                workspace.turnToolCount += 1;
                 break;
             }
 
@@ -463,7 +543,26 @@ export class PresenceStateMachine {
         }
 
         for (const ws of this.workspaces.values()) {
-            this.syncWorkspaceLifecycle(ws);
+            const wsStatus = this.getWorkspaceStatus(ws.key);
+            if (
+                ws.turnStartedAt !== undefined &&
+                (wsStatus === PresenceStatus.THINKING || wsStatus === PresenceStatus.EXECUTING_TOOL)
+            ) {
+                let activePrimaryCount = 0;
+                for (const s of this.sessions.values()) {
+                    if (
+                        s.workspaceKey === ws.key &&
+                        !s.isSubagent &&
+                        (s.status === PresenceStatus.THINKING || s.status === PresenceStatus.EXECUTING_TOOL)
+                    ) {
+                        activePrimaryCount++;
+                        break;
+                    }
+                }
+                const activeAgentsInWs = (activePrimaryCount > 0 ? 1 : 0) + this.countActiveSubagents(ws.key);
+                ws.turnPeakAgents = Math.max(ws.turnPeakAgents, activeAgentsInWs);
+            }
+            this.syncWorkspaceLifecycle(ws, now);
         }
 
         return this.buildActivity();
@@ -641,6 +740,38 @@ export class PresenceStateMachine {
     }
 
     /**
+     * Resolves the repository or branch button target for a workspace according to config.
+     */
+    private resolveRepoButtonUrl(
+        workspace: WorkspaceContext,
+        effectiveConfig: PluginConfig
+    ): { label: string; url: string } | undefined {
+        if (!effectiveConfig.showRepoButton || !workspace.gitInfo?.remoteUrl) {
+            return undefined;
+        }
+
+        const showBranchUrl = effectiveConfig.showBranchUrl ?? true;
+        const branchUrl = showBranchUrl
+            ? buildBranchUrl(
+                  workspace.gitInfo.remoteUrl,
+                  workspace.gitInfo.branch,
+                  workspace.gitInfo.hasUpstream
+              )
+            : undefined;
+
+        if (branchUrl) {
+            return { label: "View Branch", url: branchUrl };
+        }
+
+        const rootUrl = validateRpcButtonUrl(workspace.gitInfo.remoteUrl);
+        if (rootUrl) {
+            return { label: "View Repository", url: rootUrl };
+        }
+
+        return undefined;
+    }
+
+    /**
      * Formats repository/branch and optional companion action buttons for Discord Rich Presence.
      * Enforces valid HTTP/HTTPS URL, max 512 URL length, 2-32 label length, max 2 buttons.
      */
@@ -655,24 +786,9 @@ export class PresenceStateMachine {
 
         const buttons: Array<{ label: string; url: string }> = [];
 
-        if (effectiveConfig.showRepoButton && workspace.gitInfo?.remoteUrl) {
-            const showBranchUrl = effectiveConfig.showBranchUrl ?? true;
-            const branchUrl = showBranchUrl
-                ? buildBranchUrl(
-                      workspace.gitInfo.remoteUrl,
-                      workspace.gitInfo.branch,
-                      workspace.gitInfo.hasUpstream
-                  )
-                : undefined;
-
-            if (branchUrl) {
-                buttons.push({ label: "View Branch", url: branchUrl });
-            } else {
-                const rootUrl = validateRpcButtonUrl(workspace.gitInfo.remoteUrl);
-                if (rootUrl) {
-                    buttons.push({ label: "View Repository", url: rootUrl });
-                }
-            }
+        const repoButton = this.resolveRepoButtonUrl(workspace, effectiveConfig);
+        if (repoButton) {
+            buttons.push(repoButton);
         }
 
         const customLabel = truncateRpcText(effectiveConfig.customButtonLabel, 32);
