@@ -23,6 +23,9 @@ This plugin displays your real-time agent activity, current project, Git branch,
   - 3-tier privacy profiles (`stealth`, `balanced`, `showcase`) with automatic redaction of sensitive filenames (`.env*`, `*.pem`, `*secret*`, `*credentials*`, `id_rsa`, etc.).
 - **Idle Inactivity Detection**:
   - Transitions to `Idle (awaiting instructions)` after a configurable timeout (default: 5 minutes) when waiting for user review.
+- **Long-Running Task Notifier (`/goal` Companion)**:
+  - Optionally sends a Discord Webhook notification when a long-running agent turn (`>= 180s` by default) finishes and awaits review (`WAITING_REVIEW`).
+  - Fire-and-forget HTTPS delivery with a 2.5s timeout that never stalls hooks or exposes webhook secrets in workspace configs.
 
 ---
 
@@ -115,6 +118,8 @@ The plugin works out of the box with zero configuration. Settings are resolved u
 | `AGY_DISCORD_CUSTOM_BUTTON_URL` | `string` | *(optional)* | Companion Button 2 destination URL (`http:`/`https:`, max 512 chars); requires `AGY_DISCORD_CUSTOM_BUTTON_LABEL` |
 | `AGY_DISCORD_TECH_STACK_ICONS` | `"auto" \| boolean` | `"auto"` | Contextual tech stack icons (`"auto"` enables for default `clientId` and disables for custom `clientId`; `true`/`false` force on/off) |
 | `AGY_DISCORD_TECH_STACK_ICON_SLOT` | `"small" \| "large"` | `"small"` | Where to display detected tech stack icons (`"small"` badge during tool execution, or `"large"` main image) |
+| `AGY_DISCORD_WEBHOOK_URL` | `string` | *(optional)* | Discord Webhook URL (`https://discord.com/api/webhooks/...`) for long-running task completion alerts *(Global Config & Env Var only)* |
+| `AGY_DISCORD_NOTIFY_MIN_SECONDS` | `number` | `180` | Minimum active turn duration in seconds before dispatching a webhook notification |
 | `AGY_AUTO_SPAWN` | `boolean` | `true` | Set to `false` to disable auto-spawning the daemon |
 | `AGY_IPC_PATH` | `string` | Auto-detected | Custom IPC pipe or socket path |
 
@@ -138,13 +143,27 @@ Example JSON configuration:
   "customButtonUrl": "https://example.com/docs",
   "techStackIcons": "auto",
   "techStackIconSlot": "small",
+  "webhookUrl": "https://discord.com/api/webhooks/123456789/your-token",
+  "notifyMinSeconds": 180,
   "watchdogTimeoutSeconds": 1800,
   "subagentTtlSeconds": 600
 }
 ```
 
 > [!NOTE]
-> **Daemon-Level vs. Workspace-Level Keys:** `clientId`, `watchdogTimeoutSeconds`, and `subagentTtlSeconds` apply at daemon startup (from Global Config and Environment Variables) and are ignored if placed in `.agents/discord-rpc.json`. Both Global Config (`~/.gemini/antigravity-discord-rpc.json`) and Workspace Configs (`.agents/discord-rpc.json`) support `privacyProfile`, `privacyMode`, `idleTimeoutSeconds`, `showRepoButton`, `showBranchUrl`, `customButtonLabel`, `customButtonUrl`, `techStackIcons`, and `techStackIconSlot`, allowing per-repository customization. Missing or malformed JSON files are safely ignored.
+> **Daemon-Level vs. Workspace-Level Keys:** `clientId`, `watchdogTimeoutSeconds`, and `subagentTtlSeconds` apply at daemon startup (from Global Config and Environment Variables) and are ignored if placed in `.agents/discord-rpc.json`. Likewise, `webhookUrl` (`AGY_DISCORD_WEBHOOK_URL`) is **only** supported in Environment Variables and Global Config (`~/.gemini/antigravity-discord-rpc.json`), and is **ignored** in `.agents/discord-rpc.json` to prevent accidentally committing webhook secrets to Git. Both Global Config (`~/.gemini/antigravity-discord-rpc.json`) and Workspace Configs (`.agents/discord-rpc.json`) support `privacyProfile`, `privacyMode`, `idleTimeoutSeconds`, `showRepoButton`, `showBranchUrl`, `customButtonLabel`, `customButtonUrl`, `techStackIcons`, `techStackIconSlot`, and `notifyMinSeconds`, allowing per-repository customization. Missing or malformed JSON files are safely ignored.
+
+### Long-Running Task Notifications (`/goal` Companion)
+
+When running autonomous or `/goal` workflows, configure `AGY_DISCORD_WEBHOOK_URL` (or `"webhookUrl"` in `~/.gemini/antigravity-discord-rpc.json`) to receive a Discord embed notification as soon as a long-running task finishes and waits for your review:
+
+- **Per-Workspace Turn Tracking**: An active turn starts on the first `PreInvocation` or `PreToolUse` event in a workspace, accumulating elapsed duration, `PreToolUse` step counts, and peak concurrent agents.
+- **Trigger & Reset Rules**: A notification dispatches when the active turn transitions to `WAITING_REVIEW` (including when the last subagent completes or expires via TTL recovery) and `duration >= notifyMinSeconds` (default `180`s, configurable across `Env > Workspace > Global > Default`). Explicit cancellations (`Stop` without `NO_TOOL_CALL`) and `SessionEnd` reset turn metrics without notifying.
+- **Privacy-Aware Embeds**:
+  - `stealth`: Sends only `"Antigravity Task Ready for Review"` with `Duration` and `Status` (`Waiting for review`)—no project name, branch, tool count, or URL.
+  - `balanced`: Includes `Project`, `Branch`, `Duration`, and `Steps` (`toolCalls`).
+  - `showcase`: Includes everything in `balanced`, plus `Agents` (`peakAgents` when `> 1`) and a clickable repository title link (`url`) when available.
+- **Security & Non-Blocking Delivery**: Only official Discord `https://` webhook URLs (`discord.com`, `ptb.discord.com`, `canary.discord.com`, `discordapp.com`) without credentials or custom ports are accepted. Delivery runs fire-and-forget with a **2.5s timeout**, never stalling hook execution and never logging webhook tokens or URLs on failure.
 
 ### Custom `AGY_DISCORD_CLIENT_ID` Asset Checklist
 
