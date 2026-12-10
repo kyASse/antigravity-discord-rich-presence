@@ -6935,7 +6935,7 @@ var require_IPC = __commonJS({
         }
       }
     ];
-    var createSocket = async (path5) => {
+    var createSocket = async (path6) => {
       return new Promise((resolve, reject) => {
         const onError = () => {
           socket.removeListener("connect", onConnect);
@@ -6946,10 +6946,10 @@ var require_IPC = __commonJS({
           resolve(socket);
         };
         let socket;
-        if (typeof path5 === "string")
-          socket = node_net_1.default.createConnection(path5);
+        if (typeof path6 === "string")
+          socket = node_net_1.default.createConnection(path6);
         else
-          socket = node_net_1.default.createConnection(path5[0], path5[1]);
+          socket = node_net_1.default.createConnection(path6[0], path6[1]);
         socket.once("connect", onConnect);
         socket.once("error", onError);
       });
@@ -7030,8 +7030,8 @@ var require_IPC = __commonJS({
 ${useablePath.map((x) => Array.isArray(x) ? `${x[1]}:${x[0]}` : x).join("\n")}`);
           if (useablePath.length === 0)
             return reject(new RPCError_1.RPCError(Transport_1.CUSTOM_RPC_ERROR_CODE.COULD_NOT_FIND_CLIENT, "Unable to find any Discord client"));
-          for (const path5 of useablePath) {
-            const socket = await createSocket(path5).catch(() => void 0);
+          for (const path6 of useablePath) {
+            const socket = await createSocket(path6).catch(() => void 0);
             if (socket)
               return resolve(socket);
           }
@@ -8064,13 +8064,13 @@ var require_ClientUser = __commonJS({
       async openGiftCodeBrowser(code) {
         return (await this.client.request("GIFT_CODE_BROWSER", { code })).data;
       }
-      async brainTreePopupBridgeCallback(state, path5, query) {
-        return (await this.client.request("BRAINTREE_POPUP_BRIDGE_CALLBACK", { state, path: path5, query })).data;
+      async brainTreePopupBridgeCallback(state, path6, query) {
+        return (await this.client.request("BRAINTREE_POPUP_BRIDGE_CALLBACK", { state, path: path6, query })).data;
       }
-      async billingPopupBridgeCallback(state, path5, query, paymentSourceType) {
+      async billingPopupBridgeCallback(state, path6, query, paymentSourceType) {
         return (await this.client.request("BILLING_POPUP_BRIDGE_CALLBACK", {
           state,
-          path: path5,
+          path: path6,
           query,
           payment_source_type: paymentSourceType
         })).data;
@@ -9066,14 +9066,14 @@ var require_util = __commonJS({
         }
         const port = url.port != null ? url.port : url.protocol === "https:" ? 443 : 80;
         let origin = url.origin != null ? url.origin : `${url.protocol || ""}//${url.hostname || ""}:${port}`;
-        let path5 = url.path != null ? url.path : `${url.pathname || ""}${url.search || ""}`;
+        let path6 = url.path != null ? url.path : `${url.pathname || ""}${url.search || ""}`;
         if (origin[origin.length - 1] === "/") {
           origin = origin.slice(0, origin.length - 1);
         }
-        if (path5 && path5[0] !== "/") {
-          path5 = `/${path5}`;
+        if (path6 && path6[0] !== "/") {
+          path6 = `/${path6}`;
         }
-        return new URL(`${origin}${path5}`);
+        return new URL(`${origin}${path6}`);
       }
       if (!isHttpOrHttpsPrefixed(url.origin || url.protocol)) {
         throw new InvalidArgumentError("Invalid URL protocol: the URL must start with `http:` or `https:`.");
@@ -9524,39 +9524,39 @@ var require_diagnostics = __commonJS({
       });
       diagnosticsChannel.channel("undici:client:sendHeaders").subscribe((evt) => {
         const {
-          request: { method, path: path5, origin }
+          request: { method, path: path6, origin }
         } = evt;
-        debuglog("sending request to %s %s/%s", method, origin, path5);
+        debuglog("sending request to %s %s/%s", method, origin, path6);
       });
       diagnosticsChannel.channel("undici:request:headers").subscribe((evt) => {
         const {
-          request: { method, path: path5, origin },
+          request: { method, path: path6, origin },
           response: { statusCode }
         } = evt;
         debuglog(
           "received response to %s %s/%s - HTTP %d",
           method,
           origin,
-          path5,
+          path6,
           statusCode
         );
       });
       diagnosticsChannel.channel("undici:request:trailers").subscribe((evt) => {
         const {
-          request: { method, path: path5, origin }
+          request: { method, path: path6, origin }
         } = evt;
-        debuglog("trailers received from %s %s/%s", method, origin, path5);
+        debuglog("trailers received from %s %s/%s", method, origin, path6);
       });
       diagnosticsChannel.channel("undici:request:error").subscribe((evt) => {
         const {
-          request: { method, path: path5, origin },
+          request: { method, path: path6, origin },
           error
         } = evt;
         debuglog(
           "request to %s %s/%s errored - %s",
           method,
           origin,
-          path5,
+          path6,
           error.message
         );
       });
@@ -9605,9 +9605,9 @@ var require_diagnostics = __commonJS({
         });
         diagnosticsChannel.channel("undici:client:sendHeaders").subscribe((evt) => {
           const {
-            request: { method, path: path5, origin }
+            request: { method, path: path6, origin }
           } = evt;
-          debuglog("sending request to %s %s/%s", method, origin, path5);
+          debuglog("sending request to %s %s/%s", method, origin, path6);
         });
       }
       diagnosticsChannel.channel("undici:websocket:open").subscribe((evt) => {
@@ -9670,7 +9670,7 @@ var require_request = __commonJS({
     var kHandler = Symbol("handler");
     var Request = class {
       constructor(origin, {
-        path: path5,
+        path: path6,
         method,
         body,
         headers,
@@ -9685,11 +9685,11 @@ var require_request = __commonJS({
         expectContinue,
         servername
       }, handler) {
-        if (typeof path5 !== "string") {
+        if (typeof path6 !== "string") {
           throw new InvalidArgumentError("path must be a string");
-        } else if (path5[0] !== "/" && !(path5.startsWith("http://") || path5.startsWith("https://")) && method !== "CONNECT") {
+        } else if (path6[0] !== "/" && !(path6.startsWith("http://") || path6.startsWith("https://")) && method !== "CONNECT") {
           throw new InvalidArgumentError("path must be an absolute URL or start with a slash");
-        } else if (invalidPathRegex.test(path5)) {
+        } else if (invalidPathRegex.test(path6)) {
           throw new InvalidArgumentError("invalid request path");
         }
         if (typeof method !== "string") {
@@ -9755,7 +9755,7 @@ var require_request = __commonJS({
         this.completed = false;
         this.aborted = false;
         this.upgrade = upgrade || null;
-        this.path = query ? buildURL(path5, query) : path5;
+        this.path = query ? buildURL(path6, query) : path6;
         this.origin = origin;
         this.idempotent = idempotent == null ? method === "HEAD" || method === "GET" : idempotent;
         this.blocking = blocking == null ? false : blocking;
@@ -14448,7 +14448,7 @@ var require_client_h1 = __commonJS({
       return method !== "GET" && method !== "HEAD" && method !== "OPTIONS" && method !== "TRACE" && method !== "CONNECT";
     }
     function writeH1(client, request) {
-      const { method, path: path5, host, upgrade, blocking, reset } = request;
+      const { method, path: path6, host, upgrade, blocking, reset } = request;
       let { body, headers, contentLength } = request;
       const expectsPayload = method === "PUT" || method === "POST" || method === "PATCH" || method === "QUERY" || method === "PROPFIND" || method === "PROPPATCH";
       if (util.isFormDataLike(body)) {
@@ -14529,7 +14529,7 @@ var require_client_h1 = __commonJS({
       if (blocking) {
         socket[kBlocking] = true;
       }
-      let header = `${method} ${path5} HTTP/1.1\r
+      let header = `${method} ${path6} HTTP/1.1\r
 `;
       if (typeof host === "string") {
         header += `host: ${host}\r
@@ -15058,7 +15058,7 @@ var require_client_h2 = __commonJS({
     }
     function writeH2(client, request) {
       const session = client[kHTTP2Session];
-      const { method, path: path5, host, upgrade, expectContinue, signal, headers: reqHeaders } = request;
+      const { method, path: path6, host, upgrade, expectContinue, signal, headers: reqHeaders } = request;
       let { body } = request;
       if (upgrade) {
         util.errorRequest(client, request, new Error("Upgrade not supported for H2"));
@@ -15155,7 +15155,7 @@ var require_client_h2 = __commonJS({
         });
         return true;
       }
-      headers[HTTP2_HEADER_PATH] = path5;
+      headers[HTTP2_HEADER_PATH] = path6;
       headers[HTTP2_HEADER_SCHEME] = "https";
       const expectsPayload = method === "PUT" || method === "POST" || method === "PATCH";
       if (body && typeof body.read === "function") {
@@ -15508,9 +15508,9 @@ var require_redirect_handler = __commonJS({
           return this.handler.onHeaders(statusCode, headers, resume, statusText);
         }
         const { origin, pathname, search } = util.parseURL(new URL(this.location, this.opts.origin && new URL(this.opts.path, this.opts.origin)));
-        const path5 = search ? `${pathname}${search}` : pathname;
+        const path6 = search ? `${pathname}${search}` : pathname;
         this.opts.headers = cleanRequestHeaders(this.opts.headers, statusCode === 303, this.opts.origin !== origin);
-        this.opts.path = path5;
+        this.opts.path = path6;
         this.opts.origin = origin;
         this.opts.maxRedirections = 0;
         this.opts.query = null;
@@ -16749,10 +16749,10 @@ var require_proxy_agent = __commonJS({
         };
         const {
           origin,
-          path: path5 = "/",
+          path: path6 = "/",
           headers = {}
         } = opts;
-        opts.path = origin + path5;
+        opts.path = origin + path6;
         if (!("host" in headers) && !("Host" in headers)) {
           const { host } = new URL2(origin);
           headers.host = host;
@@ -18724,20 +18724,20 @@ var require_mock_utils = __commonJS({
       }
       return true;
     }
-    function safeUrl(path5) {
-      if (typeof path5 !== "string") {
-        return path5;
+    function safeUrl(path6) {
+      if (typeof path6 !== "string") {
+        return path6;
       }
-      const pathSegments = path5.split("?");
+      const pathSegments = path6.split("?");
       if (pathSegments.length !== 2) {
-        return path5;
+        return path6;
       }
       const qp = new URLSearchParams(pathSegments.pop());
       qp.sort();
       return [...pathSegments, qp.toString()].join("?");
     }
-    function matchKey(mockDispatch2, { path: path5, method, body, headers }) {
-      const pathMatch = matchValue(mockDispatch2.path, path5);
+    function matchKey(mockDispatch2, { path: path6, method, body, headers }) {
+      const pathMatch = matchValue(mockDispatch2.path, path6);
       const methodMatch = matchValue(mockDispatch2.method, method);
       const bodyMatch = typeof mockDispatch2.body !== "undefined" ? matchValue(mockDispatch2.body, body) : true;
       const headersMatch = matchHeaders(mockDispatch2, headers);
@@ -18759,7 +18759,7 @@ var require_mock_utils = __commonJS({
     function getMockDispatch(mockDispatches, key) {
       const basePath = key.query ? buildURL(key.path, key.query) : key.path;
       const resolvedPath = typeof basePath === "string" ? safeUrl(basePath) : basePath;
-      let matchedMockDispatches = mockDispatches.filter(({ consumed }) => !consumed).filter(({ path: path5 }) => matchValue(safeUrl(path5), resolvedPath));
+      let matchedMockDispatches = mockDispatches.filter(({ consumed }) => !consumed).filter(({ path: path6 }) => matchValue(safeUrl(path6), resolvedPath));
       if (matchedMockDispatches.length === 0) {
         throw new MockNotMatchedError(`Mock dispatch not matched for path '${resolvedPath}'`);
       }
@@ -18797,9 +18797,9 @@ var require_mock_utils = __commonJS({
       }
     }
     function buildKey(opts) {
-      const { path: path5, method, body, headers, query } = opts;
+      const { path: path6, method, body, headers, query } = opts;
       return {
-        path: path5,
+        path: path6,
         method,
         body,
         headers,
@@ -19262,10 +19262,10 @@ var require_pending_interceptors_formatter = __commonJS({
       }
       format(pendingInterceptors) {
         const withPrettyHeaders = pendingInterceptors.map(
-          ({ method, path: path5, data: { statusCode }, persist, times, timesInvoked, origin }) => ({
+          ({ method, path: path6, data: { statusCode }, persist, times, timesInvoked, origin }) => ({
             Method: method,
             Origin: origin,
-            Path: path5,
+            Path: path6,
             "Status code": statusCode,
             Persistent: persist ? PERSISTENT : NOT_PERSISTENT,
             Invocations: timesInvoked,
@@ -24144,9 +24144,9 @@ var require_util6 = __commonJS({
         }
       }
     }
-    function validateCookiePath(path5) {
-      for (let i = 0; i < path5.length; ++i) {
-        const code = path5.charCodeAt(i);
+    function validateCookiePath(path6) {
+      for (let i = 0; i < path6.length; ++i) {
+        const code = path6.charCodeAt(i);
         if (code < 32 || // exclude CTLs (0-31)
         code > 126 || // exclude DEL and non-ascii
         code === 59) {
@@ -27066,11 +27066,11 @@ var require_undici = __commonJS({
           if (typeof opts.path !== "string") {
             throw new InvalidArgumentError("invalid opts.path");
           }
-          let path5 = opts.path;
+          let path6 = opts.path;
           if (!opts.path.startsWith("/")) {
-            path5 = `/${path5}`;
+            path6 = `/${path6}`;
           }
-          url = new URL(util.parseOrigin(url).origin + path5);
+          url = new URL(util.parseOrigin(url).origin + path6);
         } else {
           if (!opts) {
             opts = typeof url === "object" ? url : {};
@@ -27906,13 +27906,13 @@ var require_tree2 = __commonJS({
       mime: leaf.info.mime,
       extension: leaf.info.extension
     });
-    var isLeafNode = (tree, path5) => tree && path5.length === 0;
+    var isLeafNode = (tree, path6) => tree && path6.length === 0;
     var merge = (node, tree) => {
       if (node.bytes.length === 0)
         return tree;
-      const [currentByte, ...path5] = node.bytes;
+      const [currentByte, ...path6] = node.bytes;
       const currentTree = tree.bytes[currentByte];
-      if (isLeafNode(currentTree, path5)) {
+      if (isLeafNode(currentTree, path6)) {
         const matchingNode = tree.bytes[currentByte];
         tree.bytes[currentByte] = {
           ...matchingNode,
@@ -27924,9 +27924,9 @@ var require_tree2 = __commonJS({
         return tree;
       }
       if (tree.bytes[currentByte]) {
-        tree.bytes[currentByte] = exports.merge(exports.createNode(node.typename, path5, node.info), tree.bytes[currentByte]);
+        tree.bytes[currentByte] = exports.merge(exports.createNode(node.typename, path6, node.info), tree.bytes[currentByte]);
       } else {
-        tree.bytes[currentByte] = exports.createComplexNode(node.typename, path5, node.info);
+        tree.bytes[currentByte] = exports.createComplexNode(node.typename, path6, node.info);
       }
       return tree;
     };
@@ -27940,7 +27940,7 @@ var require_tree2 = __commonJS({
         bytes: {},
         matches: void 0
       };
-      const [currentKey, ...path5] = bytes;
+      const [currentKey, ...path6] = bytes;
       if (bytes.length === 0) {
         return {
           matches: [
@@ -27952,7 +27952,7 @@ var require_tree2 = __commonJS({
           bytes: {}
         };
       }
-      obj.bytes[currentKey] = exports.createComplexNode(typename, path5, info);
+      obj.bytes[currentKey] = exports.createComplexNode(typename, path6, info);
       return obj;
     };
     exports.createComplexNode = createComplexNode;
@@ -31365,7 +31365,7 @@ var require_dist6 = __commonJS({
 var import_discord_rpc = __toESM(require_dist6(), 1);
 
 // src/state.ts
-import path4 from "node:path";
+import path5 from "node:path";
 
 // src/types.ts
 var DEFAULT_CONFIG = {
@@ -31373,8 +31373,40 @@ var DEFAULT_CONFIG = {
   privacyMode: false,
   privacyProfile: "balanced",
   idleTimeoutSeconds: 300,
-  showRepoButton: true
+  showRepoButton: true,
+  techStackIcons: "auto",
+  techStackIconSlot: "small",
+  showBranchUrl: true
 };
+function parseTechStackIcons(raw) {
+  if (typeof raw === "boolean") {
+    return raw;
+  }
+  if (typeof raw !== "string") {
+    return void 0;
+  }
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === "auto") {
+    return "auto";
+  }
+  if (normalized === "true" || normalized === "1") {
+    return true;
+  }
+  if (normalized === "false" || normalized === "0") {
+    return false;
+  }
+  return void 0;
+}
+function parseTechStackIconSlot(raw) {
+  if (typeof raw !== "string") {
+    return void 0;
+  }
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === "small" || normalized === "large") {
+    return normalized;
+  }
+  return void 0;
+}
 function parsePrivacyProfile(raw) {
   if (!raw || typeof raw !== "string") {
     return void 0;
@@ -31431,8 +31463,11 @@ function normalizePrivacyLayer(target, rawProfile, rawPrivacyMode) {
     target.privacyProfile = rawPrivacyMode ? "stealth" : "balanced";
   }
 }
-function parseOptionalBoolean(raw) {
-  if (raw === void 0) {
+function parseOptionalBoolean(raw, allowString = true) {
+  if (typeof raw === "boolean") {
+    return raw;
+  }
+  if (!allowString || typeof raw !== "string") {
     return void 0;
   }
   const trimmed = raw.trim().toLowerCase();
@@ -31444,6 +31479,13 @@ function parseOptionalBoolean(raw) {
   }
   return void 0;
 }
+function parseOptionalNonEmptyString(raw) {
+  if (typeof raw !== "string") {
+    return void 0;
+  }
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : void 0;
+}
 function parseOptionalPositiveInt(raw) {
   const trimmed = raw?.trim();
   if (trimmed && /^\d+$/.test(trimmed)) {
@@ -31454,6 +31496,41 @@ function parseOptionalPositiveInt(raw) {
   }
   return void 0;
 }
+function assignCommonPluginOverrides(target, raw, allowStringBooleans) {
+  const clientId = parseOptionalNonEmptyString(raw.clientId);
+  if (clientId !== void 0) {
+    target.clientId = clientId;
+  }
+  normalizePrivacyLayer(
+    target,
+    raw.privacyProfile,
+    parseOptionalBoolean(raw.privacyMode, allowStringBooleans)
+  );
+  const showRepoButton = parseOptionalBoolean(raw.showRepoButton, allowStringBooleans);
+  if (showRepoButton !== void 0) {
+    target.showRepoButton = showRepoButton;
+  }
+  const techStackIcons = parseTechStackIcons(raw.techStackIcons);
+  if (techStackIcons !== void 0) {
+    target.techStackIcons = techStackIcons;
+  }
+  const techStackIconSlot = parseTechStackIconSlot(raw.techStackIconSlot);
+  if (techStackIconSlot !== void 0) {
+    target.techStackIconSlot = techStackIconSlot;
+  }
+  const showBranchUrl = parseOptionalBoolean(raw.showBranchUrl, allowStringBooleans);
+  if (showBranchUrl !== void 0) {
+    target.showBranchUrl = showBranchUrl;
+  }
+  const customButtonLabel = parseOptionalNonEmptyString(raw.customButtonLabel);
+  if (customButtonLabel !== void 0) {
+    target.customButtonLabel = customButtonLabel;
+  }
+  const customButtonUrl = parseOptionalNonEmptyString(raw.customButtonUrl);
+  if (customButtonUrl !== void 0) {
+    target.customButtonUrl = customButtonUrl;
+  }
+}
 function loadConfigFile(filePath) {
   try {
     const raw = fs.readFileSync(filePath, "utf-8").replace(/^\uFEFF/, "");
@@ -31463,15 +31540,9 @@ function loadConfigFile(filePath) {
     }
     const data = parsed;
     const overrides = {};
-    if (typeof data.clientId === "string" && data.clientId.trim().length > 0) {
-      overrides.clientId = data.clientId.trim();
-    }
-    normalizePrivacyLayer(overrides, data.privacyProfile, data.privacyMode);
+    assignCommonPluginOverrides(overrides, data, false);
     if (typeof data.idleTimeoutSeconds === "number" && Number.isFinite(data.idleTimeoutSeconds) && data.idleTimeoutSeconds > 0) {
       overrides.idleTimeoutSeconds = data.idleTimeoutSeconds;
-    }
-    if (typeof data.showRepoButton === "boolean") {
-      overrides.showRepoButton = data.showRepoButton;
     }
     if (typeof data.watchdogTimeoutSeconds === "number" && Number.isInteger(data.watchdogTimeoutSeconds) && data.watchdogTimeoutSeconds > 0) {
       overrides.watchdogTimeoutSeconds = data.watchdogTimeoutSeconds;
@@ -31486,21 +31557,24 @@ function loadConfigFile(filePath) {
 }
 function parseConfigOverridesFromEnv(env = process.env) {
   const overrides = {};
-  if (env.AGY_DISCORD_CLIENT_ID) {
-    const trimmed = env.AGY_DISCORD_CLIENT_ID.trim();
-    if (trimmed.length > 0) {
-      overrides.clientId = trimmed;
-    }
-  }
-  const privacyMode = parseOptionalBoolean(env.AGY_DISCORD_PRIVACY_MODE);
-  normalizePrivacyLayer(overrides, env.AGY_DISCORD_PRIVACY_PROFILE, privacyMode);
+  assignCommonPluginOverrides(
+    overrides,
+    {
+      clientId: env.AGY_DISCORD_CLIENT_ID,
+      privacyProfile: env.AGY_DISCORD_PRIVACY_PROFILE,
+      privacyMode: env.AGY_DISCORD_PRIVACY_MODE,
+      showRepoButton: env.AGY_DISCORD_SHOW_REPO_BUTTON,
+      techStackIcons: env.AGY_DISCORD_TECH_STACK_ICONS,
+      techStackIconSlot: env.AGY_DISCORD_TECH_STACK_ICON_SLOT,
+      showBranchUrl: env.AGY_DISCORD_SHOW_BRANCH_URL,
+      customButtonLabel: env.AGY_DISCORD_CUSTOM_BUTTON_LABEL,
+      customButtonUrl: env.AGY_DISCORD_CUSTOM_BUTTON_URL
+    },
+    true
+  );
   const idleTimeoutSeconds = parseOptionalPositiveInt(env.AGY_DISCORD_IDLE_TIMEOUT);
   if (idleTimeoutSeconds !== void 0) {
     overrides.idleTimeoutSeconds = idleTimeoutSeconds;
-  }
-  const showRepoButton = parseOptionalBoolean(env.AGY_DISCORD_SHOW_REPO_BUTTON);
-  if (showRepoButton !== void 0) {
-    overrides.showRepoButton = showRepoButton;
   }
   const watchdogTimeoutSeconds = parseOptionalPositiveInt(env.AGY_DISCORD_WATCHDOG_TIMEOUT);
   if (watchdogTimeoutSeconds !== void 0) {
@@ -31512,19 +31586,24 @@ function parseConfigOverridesFromEnv(env = process.env) {
   }
   return overrides;
 }
+var WORKSPACE_OVERRIDE_KEYS = [
+  "privacyProfile",
+  "privacyMode",
+  "idleTimeoutSeconds",
+  "showRepoButton",
+  "techStackIcons",
+  "techStackIconSlot",
+  "showBranchUrl",
+  "customButtonLabel",
+  "customButtonUrl"
+];
 function toWorkspaceOverrides(overrides) {
   const result = {};
-  if (overrides.privacyProfile !== void 0) {
-    result.privacyProfile = overrides.privacyProfile;
-  }
-  if (overrides.privacyMode !== void 0) {
-    result.privacyMode = overrides.privacyMode;
-  }
-  if (overrides.idleTimeoutSeconds !== void 0) {
-    result.idleTimeoutSeconds = overrides.idleTimeoutSeconds;
-  }
-  if (overrides.showRepoButton !== void 0) {
-    result.showRepoButton = overrides.showRepoButton;
+  for (const key of WORKSPACE_OVERRIDE_KEYS) {
+    const value = overrides[key];
+    if (value !== void 0) {
+      result[key] = value;
+    }
   }
   return result;
 }
@@ -31787,7 +31866,7 @@ function validateRpcButtonUrl(rawUrl) {
 // src/git.ts
 import { execFile } from "node:child_process";
 import path3 from "node:path";
-var DEFAULT_GIT_TIMEOUT_MS = 500;
+var DEFAULT_GIT_TIMEOUT_MS = 2e3;
 function execGit(args, cwd, timeoutMs = DEFAULT_GIT_TIMEOUT_MS) {
   return new Promise((resolve) => {
     try {
@@ -31832,14 +31911,18 @@ async function getGitInfo(dirPath) {
     return {};
   }
   try {
-    const [branchRaw, remoteRaw, topLevelRaw] = await Promise.all([
+    const [branchRaw, remoteRaw, topLevelRaw, upstreamRaw] = await Promise.all([
       execGit(["rev-parse", "--abbrev-ref", "HEAD"], dirPath),
       execGit(["config", "--get", "remote.origin.url"], dirPath),
-      execGit(["rev-parse", "--show-toplevel"], dirPath)
+      execGit(["rev-parse", "--show-toplevel"], dirPath),
+      execGit(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], dirPath)
     ]);
     const info = {};
     if (branchRaw && branchRaw !== "HEAD") {
       info.branch = branchRaw;
+    }
+    if (branchRaw || remoteRaw || topLevelRaw || upstreamRaw) {
+      info.hasUpstream = Boolean(upstreamRaw);
     }
     if (remoteRaw) {
       const sanitized = sanitizeGitUrl(remoteRaw);
@@ -31865,11 +31948,193 @@ async function getGitInfo(dirPath) {
     return {};
   }
 }
+var BRANCH_PATH_PREFIXES = [
+  ["github", "/tree/"],
+  ["gitlab", "/-/tree/"],
+  ["bitbucket", "/src/"]
+];
+function buildBranchUrl(remoteUrl, branch, hasUpstream) {
+  if (!remoteUrl || !branch || !hasUpstream) {
+    return void 0;
+  }
+  let parsed;
+  try {
+    parsed = new URL(remoteUrl);
+  } catch {
+    return void 0;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return void 0;
+  }
+  const encodedBranch = branch.split("/").filter((segment) => segment.length > 0).map((segment) => encodeURIComponent(segment)).join("/");
+  if (!encodedBranch) {
+    return void 0;
+  }
+  const host = parsed.hostname.toLowerCase();
+  const matched = BRANCH_PATH_PREFIXES.find(([keyword]) => host.includes(keyword));
+  if (!matched) {
+    return void 0;
+  }
+  const cleanPath = parsed.pathname.replace(/\/+$/, "");
+  const candidate = `${parsed.origin}${cleanPath}${matched[1]}${encodedBranch}`;
+  return validateRpcButtonUrl(candidate);
+}
+
+// src/techstack.ts
+import fs2 from "node:fs";
+import path4 from "node:path";
+var TECH_STACK_DEFINITIONS = [
+  { assetKey: "typescript", label: "TypeScript", extensions: [".ts", ".tsx", ".mts", ".cts"] },
+  { assetKey: "javascript", label: "JavaScript", extensions: [".js", ".jsx", ".mjs", ".cjs"] },
+  { assetKey: "python", label: "Python", extensions: [".py", ".pyw", ".pyi"] },
+  { assetKey: "rust", label: "Rust", extensions: [".rs"] },
+  { assetKey: "go", label: "Go", extensions: [".go"] },
+  { assetKey: "java", label: "Java", extensions: [".java"] },
+  { assetKey: "kotlin", label: "Kotlin", extensions: [".kt", ".kts"] },
+  { assetKey: "dart", label: "Dart", extensions: [".dart"] },
+  { assetKey: "csharp", label: "C#", extensions: [".cs"] },
+  { assetKey: "cpp", label: "C++", extensions: [".cpp", ".cc", ".cxx", ".hpp", ".hh", ".hxx"] },
+  // Use 2+ char assetKey & label so Discord RPC min-length checks never discard C files
+  { assetKey: "c_lang", label: "C Language", extensions: [".c", ".h"] },
+  { assetKey: "ruby", label: "Ruby", extensions: [".rb", ".rake"] },
+  { assetKey: "php", label: "PHP", extensions: [".php"] },
+  { assetKey: "swift", label: "Swift", extensions: [".swift"] },
+  { assetKey: "html", label: "HTML", extensions: [".html", ".htm"] },
+  { assetKey: "css", label: "CSS", extensions: [".css", ".scss", ".sass", ".less"] },
+  { assetKey: "vue", label: "Vue", extensions: [".vue"] },
+  { assetKey: "svelte", label: "Svelte", extensions: [".svelte"] },
+  { assetKey: "json", label: "JSON", extensions: [".json", ".jsonc", ".json5"] },
+  { assetKey: "yaml", label: "YAML", extensions: [".yml", ".yaml"] },
+  { assetKey: "markdown", label: "Markdown", extensions: [".md", ".mdx"] },
+  { assetKey: "shell", label: "Shell", extensions: [".sh", ".bash", ".zsh", ".ps1", ".psm1", ".bat", ".cmd"] },
+  { assetKey: "sql", label: "SQL", extensions: [".sql"] },
+  {
+    assetKey: "docker",
+    label: "Docker",
+    extensions: [".dockerfile"],
+    basenames: ["dockerfile", "docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml"],
+    basenamePrefixes: ["dockerfile."]
+  }
+];
+var TECH_STACK_ASSETS = TECH_STACK_DEFINITIONS.map(
+  ({ assetKey, label }) => ({ assetKey, label })
+);
+var STACK_BY_KEY = /* @__PURE__ */ new Map();
+var EXTENSION_MAP = /* @__PURE__ */ new Map();
+var BASENAME_MAP = /* @__PURE__ */ new Map();
+var BASENAME_PREFIX_RULES = [];
+for (let i = 0; i < TECH_STACK_DEFINITIONS.length; i += 1) {
+  const def = TECH_STACK_DEFINITIONS[i];
+  const info = TECH_STACK_ASSETS[i];
+  STACK_BY_KEY.set(def.assetKey, info);
+  for (const ext of def.extensions ?? []) {
+    EXTENSION_MAP.set(ext, info);
+  }
+  for (const base of def.basenames ?? []) {
+    BASENAME_MAP.set(base, info);
+  }
+  for (const prefix of def.basenamePrefixes ?? []) {
+    BASENAME_PREFIX_RULES.push({ prefix, info });
+  }
+}
+var WORKSPACE_MANIFESTS = [
+  ["Cargo.toml", "rust"],
+  ["go.mod", "go"],
+  ["pyproject.toml", "python"],
+  ["requirements.txt", "python"],
+  ["Pipfile", "python"],
+  ["setup.py", "python"],
+  ["pubspec.yaml", "dart"],
+  ["build.gradle.kts", "kotlin"],
+  ["pom.xml", "java"],
+  ["build.gradle", "java"],
+  ["Package.swift", "swift"],
+  ["Gemfile", "ruby"],
+  ["composer.json", "php"],
+  ["CMakeLists.txt", "cpp"],
+  ["tsconfig.json", "typescript"],
+  ["package.json", "javascript"],
+  ["Dockerfile", "docker"],
+  ["docker-compose.yml", "docker"],
+  ["docker-compose.yaml", "docker"]
+];
+var TOOL_FILE_PATH_KEYS = ["Path", "path", "filePath", "file_path"];
+function extractToolFilePath(args) {
+  if (!args || typeof args !== "object") {
+    return void 0;
+  }
+  for (const key of TOOL_FILE_PATH_KEYS) {
+    const raw = args[key];
+    if (typeof raw === "string") {
+      const trimmed = raw.trim();
+      if (trimmed.length > 0) {
+        return trimmed;
+      }
+    }
+  }
+  return void 0;
+}
+function detectTechStackFromFilePath(filePath) {
+  if (!filePath || typeof filePath !== "string") {
+    return void 0;
+  }
+  const trimmed = filePath.trim();
+  if (!trimmed || isSensitiveFilename(trimmed)) {
+    return void 0;
+  }
+  const base = path4.posix.basename(trimmed.replace(/\\/g, "/")).toLowerCase();
+  if (!base) {
+    return void 0;
+  }
+  const exactMatch = BASENAME_MAP.get(base);
+  if (exactMatch) {
+    return exactMatch;
+  }
+  for (const rule of BASENAME_PREFIX_RULES) {
+    if (base.startsWith(rule.prefix)) {
+      return rule.info;
+    }
+  }
+  const ext = path4.posix.extname(base);
+  if (!ext) {
+    return void 0;
+  }
+  return EXTENSION_MAP.get(ext);
+}
+function detectWorkspaceTechStack(cwd) {
+  if (!cwd || typeof cwd !== "string") {
+    return void 0;
+  }
+  const trimmed = cwd.trim();
+  if (!trimmed) {
+    return void 0;
+  }
+  try {
+    for (const [manifest, assetKey] of WORKSPACE_MANIFESTS) {
+      if (fs2.existsSync(path4.join(trimmed, manifest))) {
+        return STACK_BY_KEY.get(assetKey);
+      }
+    }
+  } catch {
+    return void 0;
+  }
+  return void 0;
+}
+function shouldUseTechStackIcons(config, profile) {
+  if (profile === "stealth") {
+    return false;
+  }
+  const setting = config.techStackIcons ?? DEFAULT_CONFIG.techStackIcons ?? "auto";
+  if (typeof setting === "boolean") {
+    return setting;
+  }
+  return config.clientId === DEFAULT_CONFIG.clientId;
+}
 
 // src/state.ts
 var DEFAULT_WORKSPACE_KEY = "__default__";
 function normalizeWorkspaceKey(cwd) {
-  const resolved = path4.resolve(cwd);
+  const resolved = path5.resolve(cwd);
   return process.platform === "win32" ? resolved.toLowerCase() : resolved;
 }
 var STATUS_PRIORITY = {
@@ -31885,6 +32150,7 @@ var PresenceStateMachine = class {
   envOverrides;
   enableWorkspaceConfig;
   configCacheTtlMs;
+  techStackCacheTtlMs;
   subagentTtlMs;
   now;
   sessions = /* @__PURE__ */ new Map();
@@ -31897,6 +32163,7 @@ var PresenceStateMachine = class {
     this.config = options.globalConfig || options.env ? { ...this.baseConfig, ...this.envOverrides } : config;
     this.enableWorkspaceConfig = options.enableWorkspaceConfig ?? true;
     this.configCacheTtlMs = options.configCacheTtlMs ?? 5e3;
+    this.techStackCacheTtlMs = options.techStackCacheTtlMs ?? 3e4;
     this.subagentTtlMs = options.subagentTtlMs ?? DEFAULT_SUBAGENT_TTL_MS;
     this.now = options.now ?? (() => Date.now());
   }
@@ -32042,7 +32309,7 @@ var PresenceStateMachine = class {
     let resolvedCwd;
     let targetWorkspaceKey;
     if (trimmedCwd) {
-      resolvedCwd = path4.resolve(trimmedCwd);
+      resolvedCwd = path5.resolve(trimmedCwd);
       targetWorkspaceKey = normalizeWorkspaceKey(resolvedCwd);
     } else if (session) {
       targetWorkspaceKey = session.workspaceKey;
@@ -32056,6 +32323,7 @@ var PresenceStateMachine = class {
         cwd: resolvedCwd ?? process.cwd(),
         lastGitFetchTime: 0,
         lastConfigFetchTime: 0,
+        lastTechStackFetchTime: 0,
         peakActiveAgents: 0,
         updatedAt: now
       };
@@ -32262,26 +32530,85 @@ var PresenceStateMachine = class {
     return this.getEffectiveConfig(winning.workspace).idleTimeoutSeconds;
   }
   /**
-   * Formats repository action buttons for Discord Rich Presence.
-   * Enforces valid HTTP/HTTPS URL, max 512 URL length, max 32 label length, max 2 buttons.
+   * Resolves and caches the workspace manifest tech stack with techStackCacheTtlMs.
+   * Strictly skips DEFAULT_WORKSPACE_KEY so omitted cwd never scans process.cwd().
+   */
+  getWorkspaceTechStack(workspace, now = this.now()) {
+    if (workspace.key === DEFAULT_WORKSPACE_KEY) {
+      return void 0;
+    }
+    if (workspace.lastTechStackFetchTime === 0 || now - workspace.lastTechStackFetchTime > this.techStackCacheTtlMs) {
+      workspace.workspaceTechStack = detectWorkspaceTechStack(workspace.cwd);
+      workspace.lastTechStackFetchTime = now;
+    }
+    return workspace.workspaceTechStack;
+  }
+  /**
+   * Resolves the contextual tech stack icon for the current activity while suppressing
+   * both file-level and workspace-manifest detection on sensitive file operations.
+   */
+  resolveActiveTechStack(workspace, status, effectiveConfig, profile, activeSession, now) {
+    if (profile === "stealth" || !shouldUseTechStackIcons(effectiveConfig, profile)) {
+      return { isSensitiveTarget: false };
+    }
+    const slot = effectiveConfig.techStackIconSlot ?? "small";
+    if (status === "EXECUTING_TOOL" /* EXECUTING_TOOL */) {
+      const rawPath = extractToolFilePath(activeSession?.toolArgs);
+      if (rawPath && isSensitiveFilename(rawPath)) {
+        return { isSensitiveTarget: true };
+      }
+      return {
+        stack: detectTechStackFromFilePath(rawPath) ?? this.getWorkspaceTechStack(workspace, now),
+        isSensitiveTarget: false
+      };
+    }
+    if (slot === "large" && (status === "THINKING" /* THINKING */ || status === "WAITING_REVIEW" /* WAITING_REVIEW */)) {
+      return {
+        stack: this.getWorkspaceTechStack(workspace, now),
+        isSensitiveTarget: false
+      };
+    }
+    return { isSensitiveTarget: false };
+  }
+  /**
+   * Formats repository/branch and optional companion action buttons for Discord Rich Presence.
+   * Enforces valid HTTP/HTTPS URL, max 512 URL length, 2-32 label length, max 2 buttons.
    */
   getButtons(workspace, effectiveConfig, profile) {
-    if (effectiveConfig.showRepoButton && profile !== "stealth" && workspace.gitInfo?.remoteUrl) {
-      const validUrl = validateRpcButtonUrl(workspace.gitInfo.remoteUrl);
-      const validLabel = truncateRpcText("View Repository", 32);
-      if (validUrl && validLabel) {
-        const buttons = [{ label: validLabel, url: validUrl }];
-        return buttons.slice(0, 2);
+    if (profile === "stealth") {
+      return void 0;
+    }
+    const buttons = [];
+    if (effectiveConfig.showRepoButton && workspace.gitInfo?.remoteUrl) {
+      const showBranchUrl = effectiveConfig.showBranchUrl ?? true;
+      const branchUrl = showBranchUrl ? buildBranchUrl(
+        workspace.gitInfo.remoteUrl,
+        workspace.gitInfo.branch,
+        workspace.gitInfo.hasUpstream
+      ) : void 0;
+      if (branchUrl) {
+        buttons.push({ label: "View Branch", url: branchUrl });
+      } else {
+        const rootUrl = validateRpcButtonUrl(workspace.gitInfo.remoteUrl);
+        if (rootUrl) {
+          buttons.push({ label: "View Repository", url: rootUrl });
+        }
       }
     }
-    return void 0;
+    const customLabel = truncateRpcText(effectiveConfig.customButtonLabel, 32);
+    const trimmedCustomUrl = effectiveConfig.customButtonUrl?.trim();
+    const customUrl = trimmedCustomUrl ? validateRpcButtonUrl(trimmedCustomUrl) : void 0;
+    if (customLabel && customUrl) {
+      buttons.push({ label: customLabel, url: customUrl });
+    }
+    return buttons.length > 0 ? buttons.slice(0, 2) : void 0;
   }
   /**
    * Formats the Discord state string showing project and branch info for the winning workspace.
    * Truncates output to Discord's 128 character limit.
    */
   formatState(workspace, status) {
-    const repoName = workspace.gitInfo?.repoName || (workspace.cwd ? path4.basename(workspace.cwd) : void 0);
+    const repoName = workspace.gitInfo?.repoName || (workspace.cwd ? path5.basename(workspace.cwd) : void 0);
     const branch = workspace.gitInfo?.branch;
     let rawState;
     if (status === "IDLE" /* IDLE */) {
@@ -32335,10 +32662,11 @@ var PresenceStateMachine = class {
       return null;
     }
     const { workspace, status } = winning;
+    const now = this.now();
     if (!workspace.startTimestamp) {
-      workspace.startTimestamp = this.now();
+      workspace.startTimestamp = now;
     }
-    const effectiveConfig = this.getEffectiveConfig(workspace);
+    const effectiveConfig = this.getEffectiveConfig(workspace, now);
     const profile = resolveEffectivePrivacyProfile(effectiveConfig);
     if (profile === "stealth") {
       if (status === "STOPPED" /* STOPPED */) {
@@ -32355,6 +32683,7 @@ var PresenceStateMachine = class {
     let details;
     let smallImageKey;
     let smallImageText;
+    let activeSession;
     const subCount = this.countActiveSubagents(workspace.key);
     switch (status) {
       case "THINKING" /* THINKING */: {
@@ -32365,7 +32694,7 @@ var PresenceStateMachine = class {
         break;
       }
       case "EXECUTING_TOOL" /* EXECUTING_TOOL */: {
-        const activeSession = this.getExecutingSession(workspace.key);
+        activeSession = this.getExecutingSession(workspace.key);
         const action = mapToolToAction(
           activeSession?.toolName || "",
           activeSession?.toolArgs,
@@ -32395,13 +32724,33 @@ var PresenceStateMachine = class {
       default:
         return null;
     }
+    let largeImageKey = this.largeImageKey;
+    let largeImageText = this.largeImageText;
+    const slot = effectiveConfig.techStackIconSlot ?? "small";
+    const { stack: activeStack, isSensitiveTarget } = this.resolveActiveTechStack(
+      workspace,
+      status,
+      effectiveConfig,
+      profile,
+      activeSession,
+      now
+    );
+    if (activeStack && !isSensitiveTarget) {
+      if (slot === "large") {
+        largeImageKey = truncateRpcText(activeStack.assetKey, 32) ?? this.largeImageKey;
+        largeImageText = truncateRpcText(`${activeStack.label} \u2014 ${this.largeImageText}`, 128) ?? this.largeImageText;
+      } else if (status === "EXECUTING_TOOL" /* EXECUTING_TOOL */) {
+        smallImageKey = truncateRpcText(activeStack.assetKey, 32) ?? "gear";
+        smallImageText = truncateRpcText(activeStack.label, 128) ?? "Executing tool";
+      }
+    }
     const party = this.buildPartyMetrics(workspace, status, subCount);
     const activity = {
       details: truncateRpcText(details, 128),
       state: this.formatState(workspace, status),
       startTimestamp: workspace.startTimestamp,
-      largeImageKey: this.largeImageKey,
-      largeImageText: truncateRpcText(this.largeImageText, 128),
+      largeImageKey,
+      largeImageText: truncateRpcText(largeImageText, 128),
       smallImageKey,
       smallImageText: truncateRpcText(smallImageText, 128),
       buttons: this.getButtons(workspace, effectiveConfig, profile)
@@ -32415,7 +32764,7 @@ var PresenceStateMachine = class {
 
 // src/ipc.ts
 import net from "node:net";
-import fs2 from "node:fs";
+import fs3 from "node:fs";
 function getIpcAddress() {
   if (process.env.AGY_IPC_PATH) {
     return process.env.AGY_IPC_PATH;
@@ -32442,7 +32791,7 @@ var IpcServer = class {
    */
   async start() {
     if (this._isListening) return;
-    if (process.platform !== "win32" && fs2.existsSync(this.path)) {
+    if (process.platform !== "win32" && fs3.existsSync(this.path)) {
       const active = await probeSocketActive(this.path, 50);
       if (active) {
         const err = new Error(`EADDRINUSE: address already in use ${this.path}`);
@@ -32450,7 +32799,7 @@ var IpcServer = class {
         throw err;
       }
       try {
-        fs2.unlinkSync(this.path);
+        fs3.unlinkSync(this.path);
       } catch {
       }
     }
@@ -32515,9 +32864,9 @@ var IpcServer = class {
       this.server.close(() => {
         this._isListening = false;
         this.server = null;
-        if (process.platform !== "win32" && fs2.existsSync(this.path)) {
+        if (process.platform !== "win32" && fs3.existsSync(this.path)) {
           try {
-            fs2.unlinkSync(this.path);
+            fs3.unlinkSync(this.path);
           } catch {
           }
         }
