@@ -9,6 +9,8 @@ import {
     loadWatchdogTimeoutMsFromEnv,
     loadSubagentTtlMsFromEnv,
     parsePrivacyProfile,
+    parseTechStackIcons,
+    parseTechStackIconSlot,
     resolveEffectivePrivacyProfile,
     encodeInitialPayload,
     decodeInitialPayload,
@@ -42,7 +44,10 @@ describe("Types & Defaults", () => {
             privacyMode: true,
             privacyProfile: "stealth",
             idleTimeoutSeconds: 120,
-            showRepoButton: false
+            showRepoButton: false,
+            techStackIcons: "auto",
+            techStackIconSlot: "small",
+            showBranchUrl: true
         });
 
         const invalid = loadConfigFromEnv({
@@ -127,6 +132,52 @@ describe("Types & Defaults", () => {
             party: { id: "conv-1", size: [2, 3] }
         };
         assert.deepEqual(activity.party, { id: "conv-1", size: [2, 3] });
+    });
+
+    it("parses Stage 4 tech stack, branch URL, and custom button env settings with safe fallbacks", () => {
+        assert.equal(DEFAULT_CONFIG.techStackIcons, "auto");
+        assert.equal(DEFAULT_CONFIG.techStackIconSlot, "small");
+        assert.equal(DEFAULT_CONFIG.showBranchUrl, true);
+
+        assert.equal(parseTechStackIcons(" AUTO "), "auto");
+        assert.equal(parseTechStackIcons("true"), true);
+        assert.equal(parseTechStackIcons("1"), true);
+        assert.equal(parseTechStackIcons("false"), false);
+        assert.equal(parseTechStackIcons("0"), false);
+        assert.equal(parseTechStackIcons(true), true);
+        assert.equal(parseTechStackIcons("invalid"), undefined);
+        assert.equal(parseTechStackIcons(123), undefined);
+
+        assert.equal(parseTechStackIconSlot(" LARGE "), "large");
+        assert.equal(parseTechStackIconSlot("Small"), "small");
+        assert.equal(parseTechStackIconSlot("medium"), undefined);
+        assert.equal(parseTechStackIconSlot(null), undefined);
+
+        const loaded = loadConfigFromEnv({
+            AGY_DISCORD_TECH_STACK_ICONS: "true",
+            AGY_DISCORD_TECH_STACK_ICON_SLOT: "large",
+            AGY_DISCORD_SHOW_BRANCH_URL: "false",
+            AGY_DISCORD_CUSTOM_BUTTON_LABEL: "  Docs  ",
+            AGY_DISCORD_CUSTOM_BUTTON_URL: " https://example.com/docs "
+        });
+        assert.equal(loaded.techStackIcons, true);
+        assert.equal(loaded.techStackIconSlot, "large");
+        assert.equal(loaded.showBranchUrl, false);
+        assert.equal(loaded.customButtonLabel, "Docs");
+        assert.equal(loaded.customButtonUrl, "https://example.com/docs");
+
+        const blankCustom = loadConfigFromEnv({
+            AGY_DISCORD_TECH_STACK_ICONS: "bad",
+            AGY_DISCORD_TECH_STACK_ICON_SLOT: "bad",
+            AGY_DISCORD_SHOW_BRANCH_URL: "bad",
+            AGY_DISCORD_CUSTOM_BUTTON_LABEL: "   ",
+            AGY_DISCORD_CUSTOM_BUTTON_URL: ""
+        });
+        assert.equal(blankCustom.techStackIcons, "auto");
+        assert.equal(blankCustom.techStackIconSlot, "small");
+        assert.equal(blankCustom.showBranchUrl, true);
+        assert.equal("customButtonLabel" in blankCustom, false);
+        assert.equal("customButtonUrl" in blankCustom, false);
     });
 });
 
