@@ -103,6 +103,7 @@ interface RawPluginOverrideFields {
     showBranchUrl?: unknown;
     customButtonLabel?: unknown;
     customButtonUrl?: unknown;
+    webhookUrl?: unknown;
 }
 
 function assignCommonPluginOverrides(
@@ -150,6 +151,11 @@ function assignCommonPluginOverrides(
     if (customButtonUrl !== undefined) {
         target.customButtonUrl = customButtonUrl;
     }
+
+    const webhookUrl = parseOptionalNonEmptyString(raw.webhookUrl);
+    if (webhookUrl !== undefined) {
+        target.webhookUrl = webhookUrl;
+    }
 }
 
 /**
@@ -193,6 +199,14 @@ export function loadConfigFile(filePath: string): ConfigOverrides {
             overrides.subagentTtlSeconds = data.subagentTtlSeconds;
         }
 
+        if (
+            typeof data.notifyMinSeconds === "number" &&
+            Number.isInteger(data.notifyMinSeconds) &&
+            data.notifyMinSeconds > 0
+        ) {
+            overrides.notifyMinSeconds = data.notifyMinSeconds;
+        }
+
         return overrides;
     } catch {
         return {};
@@ -216,7 +230,8 @@ export function parseConfigOverridesFromEnv(env: NodeJS.ProcessEnv = process.env
             techStackIconSlot: env.AGY_DISCORD_TECH_STACK_ICON_SLOT,
             showBranchUrl: env.AGY_DISCORD_SHOW_BRANCH_URL,
             customButtonLabel: env.AGY_DISCORD_CUSTOM_BUTTON_LABEL,
-            customButtonUrl: env.AGY_DISCORD_CUSTOM_BUTTON_URL
+            customButtonUrl: env.AGY_DISCORD_CUSTOM_BUTTON_URL,
+            webhookUrl: env.AGY_DISCORD_WEBHOOK_URL
         },
         true
     );
@@ -236,6 +251,11 @@ export function parseConfigOverridesFromEnv(env: NodeJS.ProcessEnv = process.env
         overrides.subagentTtlSeconds = subagentTtlSeconds;
     }
 
+    const notifyMinSeconds = parseOptionalPositiveInt(env.AGY_DISCORD_NOTIFY_MIN_SECONDS);
+    if (notifyMinSeconds !== undefined) {
+        overrides.notifyMinSeconds = notifyMinSeconds;
+    }
+
     return overrides;
 }
 
@@ -248,7 +268,8 @@ const WORKSPACE_OVERRIDE_KEYS = [
     "techStackIconSlot",
     "showBranchUrl",
     "customButtonLabel",
-    "customButtonUrl"
+    "customButtonUrl",
+    "notifyMinSeconds"
 ] as const;
 
 /**
@@ -269,6 +290,9 @@ export function toPluginOverrides(overrides: ConfigOverrides): Partial<PluginCon
     const result = toWorkspaceOverrides(overrides);
     if (overrides.clientId !== undefined) {
         result.clientId = overrides.clientId;
+    }
+    if (overrides.webhookUrl !== undefined) {
+        result.webhookUrl = overrides.webhookUrl;
     }
     return result;
 }

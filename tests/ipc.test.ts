@@ -669,4 +669,179 @@ describe("RPC Daemon Core", () => {
             fs.rmSync(tmpDir, { recursive: true, force: true });
         }
     });
+
+    it("sends a Discord webhook payload once when a long turn completes via RpcDaemon", async () => {
+        const testPipe = process.platform === "win32"
+            ? `\\\\.\\pipe\\agy-daemon-webhook-${process.pid}`
+            : `/tmp/agy-daemon-webhook-${process.pid}.sock`;
+
+        const setCalls: any[] = [];
+        const mockRpc = {
+            login: async () => {},
+            destroy: async () => {},
+            user: {
+                setActivity: async (act: any) => {
+                    setCalls.push(act);
+                    return act;
+                },
+                clearActivity: async () => {}
+            }
+        };
+
+        const webhookCalls: Array<{ url: string; init?: RequestInit }> = [];
+        const webhookFetch: typeof fetch = async (input, init) => {
+            webhookCalls.push({ url: String(input), init });
+            return new Response(null, { status: 204 });
+        };
+
+        const webhookUrl = "https://discord.com/api/webhooks/123456789/test-webhook-token";
+        const daemon = new RpcDaemon(
+            {
+                ...DEFAULT_CONFIG,
+                webhookUrl,
+                notifyMinSeconds: 1
+            },
+            {
+                ipcPath: testPipe,
+                throttleMs: 0,
+                env: {},
+                rpcClient: mockRpc as any,
+                webhookFetch
+            }
+        );
+
+        try {
+            await daemon.start();
+            await daemon.handlePayload({
+                event: "PreToolUse",
+                conversationId: "conv-webhook-1",
+                toolName: "read_file",
+                toolArgs: { Path: "src/daemon.ts" }
+            });
+
+            await new Promise((r) => setTimeout(r, 1050));
+
+            await daemon.handlePayload({
+                event: "Stop",
+                conversationId: "conv-webhook-1",
+                terminationReason: "NO_TOOL_CALL"
+            });
+
+            await new Promise((r) => setTimeout(r, 20));
+
+            assert.equal(webhookCalls.length, 1);
+            assert.equal(webhookCalls[0].url, webhookUrl);
+            assert.equal(webhookCalls[0].init?.method, "POST");
+            const body = JSON.parse(String(webhookCalls[0].init?.body));
+            assert.equal(Array.isArray(body.embeds), true);
+            assert.equal(body.embeds.length, 1);
+            assert.equal(body.embeds[0].title, "Task Ready for Review");
+            assert.equal(body.embeds[0].footer?.text, "Antigravity Discord RPC");
+            assert.ok(body.embeds[0].fields.some((f: any) => f.name === "Duration" && f.value === "1s"));
+            assert.ok(body.embeds[0].fields.some((f: any) => f.name === "Steps" && f.value === "1 tool call"));
+            assert.equal(setCalls[setCalls.length - 1]?.details, "Waiting for user review");
+        } finally {
+            await daemon.stop();
+        }
+    });
+
+    it("does not block handlePayload or Discord RPC when webhookFetch hangs until timeout abort", async () => {
+        const testPipe = process.platform === "win32"
+            ? `\\\\.\\pipe\\agy-daemon-webhook-hang-${process.pid}`
+            : `/tmp/agy-daemon-webhook-hang-${process.pid}.sock`;
+
+        const setCalls: any[] = [];
+        const mockRpc = {
+            login: async () => {},
+            destroy: async () => {},
+            user: {
+                setActivity: async (act: any) => {
+                    setCalls.push(act);
+                    return act;
+                },
+                clearActivity: async () => {}
+            }
+        };
+
+        let fetchStarted = false;
+        let fetchMethod: string | undefined;
+        let aborted = false;
+        let resolveAbort!: () => void;
+        const abortPromise = new Promise<void>((resolve) => {
+            resolveAbort = resolve;
+        });
+
+        const hangingWebhookFetch: typeof fetch = (_input, init) => {
+            fetchStarted = true;
+            fetchMethod = init?.method;
+            return new Promise<Response>((_resolve, reject) => {
+                const signal = init?.signal;
+                if (signal?.aborted) {
+                    aborted = true;
+                    resolveAbort();
+                    reject(new Error("Aborted"));
+                    return;
+                }
+                signal?.addEventListener(
+                    "abort",
+                    () => {
+                        aborted = true;
+                        resolveAbort();
+                        reject(new Error("Aborted"));
+                    },
+                    { once: true }
+                );
+            });
+        };
+
+        const daemon = new RpcDaemon(
+            {
+                ...DEFAULT_CONFIG,
+                webhookUrl: "https://discord.com/api/webhooks/123456789/hanging-token",
+                notifyMinSeconds: 1
+            },
+            {
+                ipcPath: testPipe,
+                throttleMs: 0,
+                env: {},
+                rpcClient: mockRpc as any,
+                webhookFetch: hangingWebhookFetch,
+                webhookTimeoutMs: 200
+            }
+        );
+
+        try {
+            await daemon.start();
+            await daemon.handlePayload({
+                event: "PreToolUse",
+                conversationId: "conv-webhook-hang",
+                toolName: "read_file",
+                toolArgs: { Path: "src/daemon.ts" }
+            });
+
+            await new Promise((r) => setTimeout(r, 1050));
+
+            const stopStart = Date.now();
+            await daemon.handlePayload({
+                event: "Stop",
+                conversationId: "conv-webhook-hang",
+                terminationReason: "NO_TOOL_CALL"
+            });
+            const stopElapsedMs = Date.now() - stopStart;
+
+            assert.ok(stopElapsedMs < 80, `Expected handlePayload to resolve in < 80ms, took ${stopElapsedMs}ms`);
+            assert.equal(setCalls[setCalls.length - 1]?.details, "Waiting for user review");
+            assert.equal(fetchStarted, true);
+            assert.equal(fetchMethod, "POST");
+            assert.equal(aborted, false);
+
+            await Promise.race([
+                abortPromise,
+                new Promise<never>((_, reject) => setTimeout(() => reject(new Error("Webhook did not abort within 500ms")), 500))
+            ]);
+            assert.equal(aborted, true);
+        } finally {
+            await daemon.stop();
+        }
+    });
 });

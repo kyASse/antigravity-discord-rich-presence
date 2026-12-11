@@ -47,7 +47,8 @@ describe("Types & Defaults", () => {
             showRepoButton: false,
             techStackIcons: "auto",
             techStackIconSlot: "small",
-            showBranchUrl: true
+            showBranchUrl: true,
+            notifyMinSeconds: 180
         });
 
         const invalid = loadConfigFromEnv({
@@ -178,6 +179,30 @@ describe("Types & Defaults", () => {
         assert.equal(blankCustom.showBranchUrl, true);
         assert.equal("customButtonLabel" in blankCustom, false);
         assert.equal("customButtonUrl" in blankCustom, false);
+    });
+
+    it("loads Stage 5 webhookUrl and notifyMinSeconds from env vars with safe fallbacks", () => {
+        assert.equal(DEFAULT_CONFIG.notifyMinSeconds, 180);
+        assert.equal("webhookUrl" in DEFAULT_CONFIG, false);
+
+        const loaded = loadConfigFromEnv({
+            AGY_DISCORD_WEBHOOK_URL: "  https://discord.com/api/webhooks/123456789/token-abc  ",
+            AGY_DISCORD_NOTIFY_MIN_SECONDS: "45"
+        });
+        assert.equal(loaded.webhookUrl, "https://discord.com/api/webhooks/123456789/token-abc");
+        assert.equal(loaded.notifyMinSeconds, 45);
+
+        const invalid = loadConfigFromEnv({
+            AGY_DISCORD_WEBHOOK_URL: "   ",
+            AGY_DISCORD_NOTIFY_MIN_SECONDS: "0"
+        });
+        assert.equal("webhookUrl" in invalid, false);
+        assert.equal(invalid.notifyMinSeconds, 180);
+
+        const nonNumeric = loadConfigFromEnv({
+            AGY_DISCORD_NOTIFY_MIN_SECONDS: "12s"
+        });
+        assert.equal(nonNumeric.notifyMinSeconds, 180);
     });
 });
 

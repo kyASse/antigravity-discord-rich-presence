@@ -31376,7 +31376,8 @@ var DEFAULT_CONFIG = {
   showRepoButton: true,
   techStackIcons: "auto",
   techStackIconSlot: "small",
-  showBranchUrl: true
+  showBranchUrl: true,
+  notifyMinSeconds: 180
 };
 function parseTechStackIcons(raw) {
   if (typeof raw === "boolean") {
@@ -31530,6 +31531,10 @@ function assignCommonPluginOverrides(target, raw, allowStringBooleans) {
   if (customButtonUrl !== void 0) {
     target.customButtonUrl = customButtonUrl;
   }
+  const webhookUrl = parseOptionalNonEmptyString(raw.webhookUrl);
+  if (webhookUrl !== void 0) {
+    target.webhookUrl = webhookUrl;
+  }
 }
 function loadConfigFile(filePath) {
   try {
@@ -31550,6 +31555,9 @@ function loadConfigFile(filePath) {
     if (typeof data.subagentTtlSeconds === "number" && Number.isInteger(data.subagentTtlSeconds) && data.subagentTtlSeconds > 0) {
       overrides.subagentTtlSeconds = data.subagentTtlSeconds;
     }
+    if (typeof data.notifyMinSeconds === "number" && Number.isInteger(data.notifyMinSeconds) && data.notifyMinSeconds > 0) {
+      overrides.notifyMinSeconds = data.notifyMinSeconds;
+    }
     return overrides;
   } catch {
     return {};
@@ -31568,7 +31576,8 @@ function parseConfigOverridesFromEnv(env = process.env) {
       techStackIconSlot: env.AGY_DISCORD_TECH_STACK_ICON_SLOT,
       showBranchUrl: env.AGY_DISCORD_SHOW_BRANCH_URL,
       customButtonLabel: env.AGY_DISCORD_CUSTOM_BUTTON_LABEL,
-      customButtonUrl: env.AGY_DISCORD_CUSTOM_BUTTON_URL
+      customButtonUrl: env.AGY_DISCORD_CUSTOM_BUTTON_URL,
+      webhookUrl: env.AGY_DISCORD_WEBHOOK_URL
     },
     true
   );
@@ -31584,6 +31593,10 @@ function parseConfigOverridesFromEnv(env = process.env) {
   if (subagentTtlSeconds !== void 0) {
     overrides.subagentTtlSeconds = subagentTtlSeconds;
   }
+  const notifyMinSeconds = parseOptionalPositiveInt(env.AGY_DISCORD_NOTIFY_MIN_SECONDS);
+  if (notifyMinSeconds !== void 0) {
+    overrides.notifyMinSeconds = notifyMinSeconds;
+  }
   return overrides;
 }
 var WORKSPACE_OVERRIDE_KEYS = [
@@ -31595,7 +31608,8 @@ var WORKSPACE_OVERRIDE_KEYS = [
   "techStackIconSlot",
   "showBranchUrl",
   "customButtonLabel",
-  "customButtonUrl"
+  "customButtonUrl",
+  "notifyMinSeconds"
 ];
 function toWorkspaceOverrides(overrides) {
   const result = {};
@@ -31611,6 +31625,9 @@ function toPluginOverrides(overrides) {
   const result = toWorkspaceOverrides(overrides);
   if (overrides.clientId !== void 0) {
     result.clientId = overrides.clientId;
+  }
+  if (overrides.webhookUrl !== void 0) {
+    result.webhookUrl = overrides.webhookUrl;
   }
   return result;
 }
@@ -32153,6 +32170,7 @@ var PresenceStateMachine = class {
   techStackCacheTtlMs;
   subagentTtlMs;
   now;
+  onTurnCompleted;
   sessions = /* @__PURE__ */ new Map();
   workspaces = /* @__PURE__ */ new Map();
   largeImageKey = "antigravity";
@@ -32166,6 +32184,7 @@ var PresenceStateMachine = class {
     this.techStackCacheTtlMs = options.techStackCacheTtlMs ?? 3e4;
     this.subagentTtlMs = options.subagentTtlMs ?? DEFAULT_SUBAGENT_TTL_MS;
     this.now = options.now ?? (() => Date.now());
+    this.onTurnCompleted = options.onTurnCompleted;
   }
   getWorkspaceStatus(workspaceKey) {
     let bestStatus = "STOPPED" /* STOPPED */;
@@ -32241,18 +32260,65 @@ var PresenceStateMachine = class {
     for (const workspaceKey of affectedWorkspaces) {
       const ws = this.workspaces.get(workspaceKey);
       if (ws) {
-        this.syncWorkspaceLifecycle(ws);
+        this.syncWorkspaceLifecycle(ws, now);
       }
     }
     return prunedCount;
   }
-  syncWorkspaceLifecycle(ws) {
+  resetTurnMetrics(ws) {
+    ws.turnStartedAt = void 0;
+    ws.turnToolCount = 0;
+    ws.turnPeakAgents = 0;
+  }
+  ensureTurnStarted(ws, now) {
+    if (ws.turnStartedAt === void 0) {
+      ws.turnStartedAt = now;
+      ws.turnToolCount = 0;
+      ws.turnPeakAgents = 0;
+    }
+  }
+  syncWorkspaceLifecycle(ws, now = this.now()) {
     const wsStatus = this.getWorkspaceStatus(ws.key);
     if (wsStatus === "STOPPED" /* STOPPED */) {
       ws.startTimestamp = void 0;
       ws.peakActiveAgents = 0;
-    } else if (this.countActiveSubagents(ws.key) === 0 || wsStatus !== "THINKING" /* THINKING */ && wsStatus !== "EXECUTING_TOOL" /* EXECUTING_TOOL */) {
+      this.resetTurnMetrics(ws);
+      return;
+    }
+    if (this.countActiveSubagents(ws.key) === 0 || wsStatus !== "THINKING" /* THINKING */ && wsStatus !== "EXECUTING_TOOL" /* EXECUTING_TOOL */) {
       ws.peakActiveAgents = 0;
+    }
+    if (wsStatus === "WAITING_REVIEW" /* WAITING_REVIEW */ && ws.turnStartedAt !== void 0) {
+      const durationSeconds = Math.max(0, Math.floor((now - ws.turnStartedAt) / 1e3));
+      const toolCalls = ws.turnToolCount;
+      const peakAgents = ws.turnPeakAgents;
+      this.resetTurnMetrics(ws);
+      if (!this.onTurnCompleted) {
+        return;
+      }
+      const effectiveConfig = this.getEffectiveConfig(ws, now);
+      const minSeconds = effectiveConfig.notifyMinSeconds ?? DEFAULT_CONFIG.notifyMinSeconds ?? 180;
+      if (durationSeconds >= minSeconds) {
+        const privacyProfile = resolveEffectivePrivacyProfile(effectiveConfig);
+        const summary = {
+          workspaceKey: ws.key,
+          privacyProfile,
+          durationSeconds,
+          toolCalls,
+          peakAgents,
+          completedAt: now,
+          webhookUrl: effectiveConfig.webhookUrl
+        };
+        if (privacyProfile !== "stealth") {
+          summary.repoName = ws.gitInfo?.repoName || (ws.cwd ? path5.basename(ws.cwd) : void 0);
+          summary.branch = ws.gitInfo?.branch;
+          summary.repoUrl = this.resolveRepoButtonUrl(ws, effectiveConfig)?.url;
+        }
+        try {
+          this.onTurnCompleted(summary);
+        } catch {
+        }
+      }
     }
   }
   /**
@@ -32325,6 +32391,8 @@ var PresenceStateMachine = class {
         lastConfigFetchTime: 0,
         lastTechStackFetchTime: 0,
         peakActiveAgents: 0,
+        turnToolCount: 0,
+        turnPeakAgents: 0,
         updatedAt: now
       };
       this.workspaces.set(targetWorkspaceKey, workspace);
@@ -32364,7 +32432,15 @@ var PresenceStateMachine = class {
     }
     session.updatedAt = now;
     switch (payload.event) {
-      case "SessionStart":
+      case "SessionStart": {
+        session.status = "THINKING" /* THINKING */;
+        session.toolName = void 0;
+        session.toolArgs = void 0;
+        if (!workspace.startTimestamp) {
+          workspace.startTimestamp = now;
+        }
+        break;
+      }
       case "PreInvocation": {
         session.status = "THINKING" /* THINKING */;
         session.toolName = void 0;
@@ -32372,6 +32448,7 @@ var PresenceStateMachine = class {
         if (!workspace.startTimestamp) {
           workspace.startTimestamp = now;
         }
+        this.ensureTurnStarted(workspace, now);
         break;
       }
       case "PreToolUse": {
@@ -32381,6 +32458,8 @@ var PresenceStateMachine = class {
         if (!workspace.startTimestamp) {
           workspace.startTimestamp = now;
         }
+        this.ensureTurnStarted(workspace, now);
+        workspace.turnToolCount += 1;
         break;
       }
       case "PostToolUse": {
@@ -32442,7 +32521,19 @@ var PresenceStateMachine = class {
       }
     }
     for (const ws of this.workspaces.values()) {
-      this.syncWorkspaceLifecycle(ws);
+      const wsStatus = this.getWorkspaceStatus(ws.key);
+      if (ws.turnStartedAt !== void 0 && (wsStatus === "THINKING" /* THINKING */ || wsStatus === "EXECUTING_TOOL" /* EXECUTING_TOOL */)) {
+        let activePrimaryCount = 0;
+        for (const s of this.sessions.values()) {
+          if (s.workspaceKey === ws.key && !s.isSubagent && (s.status === "THINKING" /* THINKING */ || s.status === "EXECUTING_TOOL" /* EXECUTING_TOOL */)) {
+            activePrimaryCount++;
+            break;
+          }
+        }
+        const activeAgentsInWs = (activePrimaryCount > 0 ? 1 : 0) + this.countActiveSubagents(ws.key);
+        ws.turnPeakAgents = Math.max(ws.turnPeakAgents, activeAgentsInWs);
+      }
+      this.syncWorkspaceLifecycle(ws, now);
     }
     return this.buildActivity();
   }
@@ -32571,6 +32662,28 @@ var PresenceStateMachine = class {
     return { isSensitiveTarget: false };
   }
   /**
+   * Resolves the repository or branch button target for a workspace according to config.
+   */
+  resolveRepoButtonUrl(workspace, effectiveConfig) {
+    if (!effectiveConfig.showRepoButton || !workspace.gitInfo?.remoteUrl) {
+      return void 0;
+    }
+    const showBranchUrl = effectiveConfig.showBranchUrl ?? true;
+    const branchUrl = showBranchUrl ? buildBranchUrl(
+      workspace.gitInfo.remoteUrl,
+      workspace.gitInfo.branch,
+      workspace.gitInfo.hasUpstream
+    ) : void 0;
+    if (branchUrl) {
+      return { label: "View Branch", url: branchUrl };
+    }
+    const rootUrl = validateRpcButtonUrl(workspace.gitInfo.remoteUrl);
+    if (rootUrl) {
+      return { label: "View Repository", url: rootUrl };
+    }
+    return void 0;
+  }
+  /**
    * Formats repository/branch and optional companion action buttons for Discord Rich Presence.
    * Enforces valid HTTP/HTTPS URL, max 512 URL length, 2-32 label length, max 2 buttons.
    */
@@ -32579,21 +32692,9 @@ var PresenceStateMachine = class {
       return void 0;
     }
     const buttons = [];
-    if (effectiveConfig.showRepoButton && workspace.gitInfo?.remoteUrl) {
-      const showBranchUrl = effectiveConfig.showBranchUrl ?? true;
-      const branchUrl = showBranchUrl ? buildBranchUrl(
-        workspace.gitInfo.remoteUrl,
-        workspace.gitInfo.branch,
-        workspace.gitInfo.hasUpstream
-      ) : void 0;
-      if (branchUrl) {
-        buttons.push({ label: "View Branch", url: branchUrl });
-      } else {
-        const rootUrl = validateRpcButtonUrl(workspace.gitInfo.remoteUrl);
-        if (rootUrl) {
-          buttons.push({ label: "View Repository", url: rootUrl });
-        }
-      }
+    const repoButton = this.resolveRepoButtonUrl(workspace, effectiveConfig);
+    if (repoButton) {
+      buttons.push(repoButton);
     }
     const customLabel = truncateRpcText(effectiveConfig.customButtonLabel, 32);
     const trimmedCustomUrl = effectiveConfig.customButtonUrl?.trim();
@@ -32911,6 +33012,150 @@ function probeSocketActive(socketPath, timeoutMs = 50) {
   });
 }
 
+// src/webhook.ts
+var DEFAULT_WEBHOOK_TIMEOUT_MS = 2500;
+var EMBED_COLOR_GREEN = 2278750;
+var MAX_WEBHOOK_URL_LENGTH = 512;
+var ALLOWED_DISCORD_WEBHOOK_HOSTS = /* @__PURE__ */ new Set([
+  "discord.com",
+  "ptb.discord.com",
+  "canary.discord.com",
+  "discordapp.com",
+  "ptb.discordapp.com",
+  "canary.discordapp.com"
+]);
+var DISCORD_WEBHOOK_PATH_REGEX = /^\/api(?:\/v\d+)?\/webhooks\/\d+\/[A-Za-z0-9._-]+\/?$/;
+function validateDiscordWebhookUrl(raw) {
+  if (!raw || typeof raw !== "string") {
+    return void 0;
+  }
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > MAX_WEBHOOK_URL_LENGTH) {
+    return void 0;
+  }
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return void 0;
+  }
+  if (parsed.protocol !== "https:") {
+    return void 0;
+  }
+  if (parsed.username || parsed.password || parsed.port !== "") {
+    return void 0;
+  }
+  if (!ALLOWED_DISCORD_WEBHOOK_HOSTS.has(parsed.hostname.toLowerCase())) {
+    return void 0;
+  }
+  if (!DISCORD_WEBHOOK_PATH_REGEX.test(parsed.pathname)) {
+    return void 0;
+  }
+  return trimmed;
+}
+function formatDuration(seconds) {
+  if (!Number.isFinite(seconds) || seconds <= 0) {
+    return "0s";
+  }
+  const total = Math.floor(seconds);
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor(total % 3600 / 60);
+  const secs = total % 60;
+  if (hours > 0) {
+    return `${hours}h ${minutes}m ${secs}s`;
+  }
+  if (minutes > 0) {
+    return `${minutes}m ${secs}s`;
+  }
+  return `${secs}s`;
+}
+function buildWebhookPayload(summary) {
+  const timestamp = Number.isFinite(summary.completedAt) ? new Date(summary.completedAt).toISOString() : (/* @__PURE__ */ new Date()).toISOString();
+  const footer = { text: "Antigravity Discord RPC" };
+  if (summary.privacyProfile === "stealth") {
+    return {
+      embeds: [
+        {
+          title: "Antigravity Task Ready for Review",
+          color: EMBED_COLOR_GREEN,
+          fields: [
+            { name: "Duration", value: formatDuration(summary.durationSeconds), inline: true },
+            { name: "Status", value: "Waiting for review", inline: true }
+          ],
+          footer,
+          timestamp
+        }
+      ]
+    };
+  }
+  const fields = [];
+  const repoName = summary.repoName?.trim();
+  if (repoName) {
+    fields.push({ name: "Project", value: repoName, inline: true });
+  }
+  const branch = summary.branch?.trim();
+  if (branch) {
+    fields.push({ name: "Branch", value: branch, inline: true });
+  }
+  fields.push({ name: "Duration", value: formatDuration(summary.durationSeconds), inline: true });
+  const toolCalls = Number.isFinite(summary.toolCalls) && summary.toolCalls >= 0 ? Math.floor(summary.toolCalls) : 0;
+  fields.push({
+    name: "Steps",
+    value: toolCalls === 1 ? "1 tool call" : `${toolCalls} tool calls`,
+    inline: true
+  });
+  if (summary.privacyProfile === "showcase" && Number.isFinite(summary.peakAgents) && summary.peakAgents > 1) {
+    fields.push({
+      name: "Agents",
+      value: `${Math.floor(summary.peakAgents)} peak agents`,
+      inline: true
+    });
+  }
+  const embed = {
+    title: "Task Ready for Review",
+    color: EMBED_COLOR_GREEN,
+    fields,
+    footer,
+    timestamp
+  };
+  if (summary.privacyProfile === "showcase" && summary.repoUrl) {
+    const validatedRepoUrl = validateRpcButtonUrl(summary.repoUrl);
+    if (validatedRepoUrl) {
+      embed.url = validatedRepoUrl;
+    }
+  }
+  return { embeds: [embed] };
+}
+async function sendTaskCompletedWebhook(summary, options) {
+  const validatedUrl = validateDiscordWebhookUrl(summary.webhookUrl);
+  if (!validatedUrl) {
+    return false;
+  }
+  const fetchFn = options?.fetchImpl ?? globalThis.fetch;
+  if (typeof fetchFn !== "function") {
+    return false;
+  }
+  const rawTimeout = options?.timeoutMs;
+  const timeoutMs = typeof rawTimeout === "number" && Number.isFinite(rawTimeout) && rawTimeout > 0 ? rawTimeout : DEFAULT_WEBHOOK_TIMEOUT_MS;
+  const payload = buildWebhookPayload(summary);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  timer.unref?.();
+  try {
+    const response = await fetchFn(validatedUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      signal: controller.signal
+    });
+    return Boolean(response && response.ok);
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // src/daemon.ts
 var RpcDaemon = class {
   config;
@@ -32924,6 +33169,8 @@ var RpcDaemon = class {
   onWatchdogExit;
   clientFactory;
   hasCustomClient;
+  webhookFetch;
+  webhookTimeoutMs;
   rpcClient;
   _isConnected = false;
   isConnecting = false;
@@ -32939,11 +33186,23 @@ var RpcDaemon = class {
   lastSentSignature = void 0;
   constructor(config = DEFAULT_CONFIG, options = {}) {
     this.config = config;
+    this.webhookFetch = options.webhookFetch;
+    this.webhookTimeoutMs = options.webhookTimeoutMs;
     this.stateMachine = new PresenceStateMachine(this.config, {
       subagentTtlMs: options.subagentTtlMs,
       env: options.env,
       globalConfig: options.globalConfig,
-      enableWorkspaceConfig: options.enableWorkspaceConfig
+      enableWorkspaceConfig: options.enableWorkspaceConfig,
+      onTurnCompleted: (summary) => {
+        if (this.isStopping || !summary.webhookUrl) {
+          return;
+        }
+        void sendTaskCompletedWebhook(summary, {
+          fetchImpl: this.webhookFetch,
+          timeoutMs: this.webhookTimeoutMs
+        }).catch(() => {
+        });
+      }
     });
     this.ipcServer = new IpcServer(options.ipcPath);
     this.throttleMs = options.throttleMs ?? 2e3;

@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import { execFileSync } from "node:child_process";
 import { PresenceStateMachine } from "../src/state";
-import { PresenceStatus, DEFAULT_CONFIG } from "../src/types";
+import { PresenceStatus, DEFAULT_CONFIG, type CompletedTurnSummary } from "../src/types";
 
 describe("Presence State Machine", () => {
     it("transitions to THINKING on PreInvocation", async () => {
@@ -1141,5 +1141,412 @@ describe("Presence State Machine", () => {
         } finally {
             fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
         }
+    });
+
+    it("does not emit onTurnCompleted for short turns (< notifyMinSeconds) and starts subsequent turn fresh", async () => {
+        let now = 1_000;
+        const completed: CompletedTurnSummary[] = [];
+        const sm = new PresenceStateMachine(
+            { ...DEFAULT_CONFIG, notifyMinSeconds: 180, webhookUrl: "https://discord.com/api/webhooks/1/tok" },
+            { now: () => now, onTurnCompleted: (s) => completed.push(s) }
+        );
+
+        await sm.handleHook({ event: "PreInvocation", conversationId: "c-short" });
+        now += 10_000;
+        await sm.handleHook({ event: "PreToolUse", conversationId: "c-short", toolName: "read_file", toolArgs: { Path: "a.ts" } });
+        now += 169_000; // total 179s < 180s
+        await sm.handleHook({ event: "Stop", conversationId: "c-short", terminationReason: "NO_TOOL_CALL" });
+        assert.equal(completed.length, 0);
+
+        // Next turn starts fresh from t = now (0 tool calls, not carrying over previous short turn)
+        now += 5_000;
+        await sm.handleHook({ event: "PreInvocation", conversationId: "c-short" });
+        now += 180_000;
+        await sm.handleHook({ event: "Stop", conversationId: "c-short", terminationReason: "NO_TOOL_CALL" });
+        assert.equal(completed.length, 1);
+        assert.equal(completed[0].durationSeconds, 180);
+        assert.equal(completed[0].toolCalls, 0);
+        assert.equal(completed[0].peakAgents, 1);
+    });
+
+    it("emits CompletedTurnSummary once on WAITING_REVIEW for long turns with git repoUrl button rules", async () => {
+        const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), "state-turn-summary-"));
+        try {
+            const bareRemote = path.join(tmpBase, "remote.git");
+            const gitRepo = path.join(tmpBase, "my-repo");
+            fs.mkdirSync(bareRemote);
+            fs.mkdirSync(gitRepo);
+
+            execFileSync("git", ["init", "--bare"], { cwd: bareRemote, stdio: "ignore" });
+            execFileSync("git", ["init"], { cwd: gitRepo, stdio: "ignore" });
+            execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: gitRepo, stdio: "ignore" });
+            execFileSync("git", ["config", "user.name", "Test User"], { cwd: gitRepo, stdio: "ignore" });
+            execFileSync("git", ["checkout", "-b", "feat/notify"], { cwd: gitRepo, stdio: "ignore" });
+            fs.writeFileSync(path.join(gitRepo, "README.md"), "# Demo");
+            execFileSync("git", ["add", "."], { cwd: gitRepo, stdio: "ignore" });
+            execFileSync("git", ["commit", "-m", "init"], { cwd: gitRepo, stdio: "ignore" });
+            execFileSync("git", ["remote", "add", "origin", bareRemote], { cwd: gitRepo, stdio: "ignore" });
+            execFileSync("git", ["push", "-u", "origin", "feat/notify"], { cwd: gitRepo, stdio: "ignore" });
+            execFileSync(
+                "git",
+                ["remote", "set-url", "origin", "https://github.com/test-owner/my-repo.git"],
+                { cwd: gitRepo, stdio: "ignore" }
+            );
+
+            // Case 1: showRepoButton: true, showBranchUrl: true -> branch URL
+            let now = 10_000;
+            const completedBranch: CompletedTurnSummary[] = [];
+            const smBranch = new PresenceStateMachine(
+                {
+                    ...DEFAULT_CONFIG,
+                    notifyMinSeconds: 120,
+                    showRepoButton: true,
+                    showBranchUrl: true,
+                    webhookUrl: "https://discord.com/api/webhooks/123/secret"
+                },
+                { now: () => now, onTurnCompleted: (s) => completedBranch.push(s) }
+            );
+
+            await smBranch.handleHook({ event: "PreInvocation", conversationId: "c1", cwd: gitRepo });
+            now += 10_000;
+            await smBranch.handleHook({ event: "PreToolUse", conversationId: "c1", cwd: gitRepo, toolName: "read_file" });
+            now += 10_000;
+            await smBranch.handleHook({ event: "PreToolUse", conversationId: "sub1", isSubagent: true, cwd: gitRepo, toolName: "search_web" });
+            now += 10_000;
+            await smBranch.handleHook({ event: "Stop", conversationId: "sub1", isSubagent: true, terminationReason: "NO_TOOL_CALL" });
+            now += 100_000; // total 130s >= 120s
+            await smBranch.handleHook({ event: "Stop", conversationId: "c1", cwd: gitRepo, terminationReason: "NO_TOOL_CALL" });
+
+            // Idle timeout afterward must not double-fire
+            now += 300_000;
+            smBranch.handleIdleTimeout();
+
+            assert.equal(completedBranch.length, 1);
+            assert.deepEqual(completedBranch[0], {
+                workspaceKey: completedBranch[0].workspaceKey,
+                privacyProfile: "balanced",
+                durationSeconds: 130,
+                toolCalls: 2,
+                peakAgents: 2,
+                completedAt: 140_000,
+                repoName: "my-repo",
+                branch: "feat/notify",
+                repoUrl: "https://github.com/test-owner/my-repo/tree/feat/notify",
+                webhookUrl: "https://discord.com/api/webhooks/123/secret"
+            });
+
+            // Case 2: showBranchUrl: false -> root repo URL
+            now = 20_000;
+            const completedRoot: CompletedTurnSummary[] = [];
+            const smRoot = new PresenceStateMachine(
+                {
+                    ...DEFAULT_CONFIG,
+                    notifyMinSeconds: 60,
+                    showRepoButton: true,
+                    showBranchUrl: false
+                },
+                { now: () => now, onTurnCompleted: (s) => completedRoot.push(s) }
+            );
+            await smRoot.handleHook({ event: "PreToolUse", conversationId: "c2", cwd: gitRepo, toolName: "read_file" });
+            now += 65_000;
+            await smRoot.handleHook({ event: "Stop", conversationId: "c2", cwd: gitRepo, terminationReason: "NO_TOOL_CALL" });
+            assert.equal(completedRoot.length, 1);
+            assert.equal(completedRoot[0].repoUrl, "https://github.com/test-owner/my-repo");
+            assert.equal(completedRoot[0].toolCalls, 1);
+
+            // Case 3: showRepoButton: false -> repoUrl omitted
+            now = 30_000;
+            const completedNoBtn: CompletedTurnSummary[] = [];
+            const smNoBtn = new PresenceStateMachine(
+                {
+                    ...DEFAULT_CONFIG,
+                    notifyMinSeconds: 60,
+                    showRepoButton: false
+                },
+                { now: () => now, onTurnCompleted: (s) => completedNoBtn.push(s) }
+            );
+            await smNoBtn.handleHook({ event: "PreInvocation", conversationId: "c3", cwd: gitRepo });
+            now += 60_000;
+            await smNoBtn.handleHook({ event: "Stop", conversationId: "c3", cwd: gitRepo, terminationReason: "NO_TOOL_CALL" });
+            assert.equal(completedNoBtn.length, 1);
+            assert.equal(completedNoBtn[0].repoUrl, undefined);
+        } finally {
+            fs.rmSync(tmpBase, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+        }
+    });
+
+    it("does not start turn duration on SessionStart until PreInvocation or PreToolUse arrives", async () => {
+        let now = 0;
+        const completed: CompletedTurnSummary[] = [];
+        const sm = new PresenceStateMachine(
+            { ...DEFAULT_CONFIG, notifyMinSeconds: 180 },
+            { now: () => now, onTurnCompleted: (s) => completed.push(s) }
+        );
+
+        await sm.handleHook({ event: "SessionStart", conversationId: "c-session" });
+        now = 250_000;
+        // Stop right after SessionStart without PreInvocation/PreToolUse -> must not emit
+        await sm.handleHook({ event: "Stop", conversationId: "c-session", terminationReason: "NO_TOOL_CALL" });
+        assert.equal(completed.length, 0);
+
+        // SessionStart followed by PreInvocation later -> duration measured from PreInvocation
+        now = 300_000;
+        await sm.handleHook({ event: "SessionStart", conversationId: "c-session-2" });
+        now = 450_000;
+        await sm.handleHook({ event: "PreInvocation", conversationId: "c-session-2" });
+        now = 500_000; // 200s since SessionStart, but only 50s since PreInvocation
+        await sm.handleHook({ event: "Stop", conversationId: "c-session-2", terminationReason: "NO_TOOL_CALL" });
+        assert.equal(completed.length, 0);
+
+        // Next turn starting at 500_000 and ending at 680_000 emits 180s
+        await sm.handleHook({ event: "PreInvocation", conversationId: "c-session-2" });
+        now = 680_000;
+        await sm.handleHook({ event: "Stop", conversationId: "c-session-2", terminationReason: "NO_TOOL_CALL" });
+        assert.equal(completed.length, 1);
+        assert.equal(completed[0].durationSeconds, 180);
+    });
+
+    it("isolates turn duration, toolCalls, and peakAgents across concurrent workspaces when background workspace finishes", async () => {
+        const dirA = fs.mkdtempSync(path.join(os.tmpdir(), "turn-ws-a-"));
+        const dirB = fs.mkdtempSync(path.join(os.tmpdir(), "turn-ws-b-"));
+        try {
+            let now = 10_000;
+            const completed: CompletedTurnSummary[] = [];
+            const sm = new PresenceStateMachine(
+                { ...DEFAULT_CONFIG, notifyMinSeconds: 180 },
+                { now: () => now, onTurnCompleted: (s) => completed.push(s) }
+            );
+
+            // Workspace A starts with 2 tool calls and 2 subagents (peakAgents = 3)
+            await sm.handleHook({ event: "PreInvocation", conversationId: "root-a", cwd: dirA });
+            now += 1_000;
+            await sm.handleHook({ event: "PreToolUse", conversationId: "root-a", cwd: dirA, toolName: "read_file" });
+            now += 1_000;
+            await sm.handleHook({ event: "PreInvocation", conversationId: "sub-a1", isSubagent: true, cwd: dirA });
+            now += 1_000;
+            await sm.handleHook({ event: "PreToolUse", conversationId: "sub-a2", isSubagent: true, cwd: dirA, toolName: "search_web" });
+            now += 1_000;
+            await sm.handleHook({ event: "Stop", conversationId: "sub-a1", isSubagent: true, terminationReason: "NO_TOOL_CALL" });
+            await sm.handleHook({ event: "Stop", conversationId: "sub-a2", isSubagent: true, terminationReason: "NO_TOOL_CALL" });
+
+            // Workspace B starts at t=20_000 with 4 tool calls and 1 subagent (peakAgents = 2)
+            now = 20_000;
+            await sm.handleHook({ event: "PreInvocation", conversationId: "root-b", cwd: dirB });
+            await sm.handleHook({ event: "PreInvocation", conversationId: "sub-b1", isSubagent: true, cwd: dirB });
+            for (let i = 0; i < 4; i++) {
+                now += 1_000;
+                await sm.handleHook({ event: "PreToolUse", conversationId: "root-b", cwd: dirB, toolName: "edit_file" });
+            }
+
+            // Workspace A finishes at t=210_000 (200s elapsed) while Workspace B remains active RPC winner
+            now = 210_000;
+            const act = await sm.handleHook({
+                event: "Stop",
+                conversationId: "root-a",
+                cwd: dirA,
+                terminationReason: "NO_TOOL_CALL"
+            });
+
+            assert.equal(act?.state, `Project: ${path.basename(dirB)}`);
+            assert.equal(completed.length, 1);
+            assert.equal(completed[0].repoName, path.basename(dirA));
+            assert.equal(completed[0].durationSeconds, 200);
+            assert.equal(completed[0].toolCalls, 2);
+            assert.equal(completed[0].peakAgents, 3);
+
+            // Workspace B finishes at t=230_000 (210s elapsed) -> unaffected counters
+            await sm.handleHook({ event: "Stop", conversationId: "sub-b1", isSubagent: true, terminationReason: "NO_TOOL_CALL" });
+            now = 230_000;
+            await sm.handleHook({
+                event: "Stop",
+                conversationId: "root-b",
+                cwd: dirB,
+                terminationReason: "NO_TOOL_CALL"
+            });
+
+            assert.equal(completed.length, 2);
+            assert.equal(completed[1].repoName, path.basename(dirB));
+            assert.equal(completed[1].durationSeconds, 210);
+            assert.equal(completed[1].toolCalls, 4);
+            assert.equal(completed[1].peakAgents, 2);
+        } finally {
+            fs.rmSync(dirA, { recursive: true, force: true });
+            fs.rmSync(dirB, { recursive: true, force: true });
+        }
+    });
+
+    it("resets turn metrics without emitting on explicit Stop cancellation or SessionEnd", async () => {
+        let now = 1_000;
+        const completed: CompletedTurnSummary[] = [];
+        const sm = new PresenceStateMachine(
+            { ...DEFAULT_CONFIG, notifyMinSeconds: 60 },
+            { now: () => now, onTurnCompleted: (s) => completed.push(s) }
+        );
+
+        // Cancel via USER_CANCELED after > notifyMinSeconds
+        await sm.handleHook({ event: "PreInvocation", conversationId: "c1" });
+        await sm.handleHook({ event: "PreToolUse", conversationId: "c1", toolName: "read_file" });
+        now += 100_000;
+        await sm.handleHook({ event: "Stop", conversationId: "c1", terminationReason: "USER_CANCELED" });
+        assert.equal(completed.length, 0);
+
+        // Subsequent short turn starts fresh from 0
+        now += 1_000;
+        await sm.handleHook({ event: "PreInvocation", conversationId: "c1" });
+        now += 30_000;
+        await sm.handleHook({ event: "Stop", conversationId: "c1", terminationReason: "NO_TOOL_CALL" });
+        assert.equal(completed.length, 0);
+
+        // SessionEnd after > notifyMinSeconds resets without emitting
+        now += 1_000;
+        await sm.handleHook({ event: "PreInvocation", conversationId: "c2" });
+        await sm.handleHook({ event: "PreToolUse", conversationId: "c2", toolName: "edit_file" });
+        await sm.handleHook({ event: "PreToolUse", conversationId: "c2", toolName: "edit_file" });
+        now += 120_000;
+        await sm.handleHook({ event: "SessionEnd", conversationId: "c2" });
+        assert.equal(completed.length, 0);
+
+        // Subsequent long turn reflects only its own metrics
+        now += 1_000;
+        await sm.handleHook({ event: "PreInvocation", conversationId: "c2" });
+        await sm.handleHook({ event: "PreToolUse", conversationId: "c2", toolName: "read_file" });
+        now += 60_000;
+        await sm.handleHook({ event: "Stop", conversationId: "c2", terminationReason: "NO_TOOL_CALL" });
+        assert.equal(completed.length, 1);
+        assert.equal(completed[0].durationSeconds, 60);
+        assert.equal(completed[0].toolCalls, 1);
+        assert.equal(completed[0].peakAgents, 1);
+    });
+
+    it("emits onTurnCompleted once when reapStaleSubagents recovers WAITING_REVIEW and resets without emitting on STOPPED", async () => {
+        let now = 10_000;
+        const completed: CompletedTurnSummary[] = [];
+        const sm = new PresenceStateMachine(
+            { ...DEFAULT_CONFIG, notifyMinSeconds: 15 },
+            { now: () => now, subagentTtlMs: 5_000, onTurnCompleted: (s) => completed.push(s) }
+        );
+
+        // Primary finishes while subagent is still running (< 5s TTL)
+        await sm.handleHook({ event: "PreInvocation", conversationId: "root" });
+        now = 12_000;
+        await sm.handleHook({ event: "PreToolUse", conversationId: "sub1", isSubagent: true, toolName: "search_web" });
+        now = 14_000;
+        await sm.handleHook({ event: "Stop", conversationId: "root", terminationReason: "NO_TOOL_CALL" });
+        assert.equal(completed.length, 0);
+
+        // Advance past subagent TTL (last subagent update at 12_000; at 26_000 elapsed=14s >= 5s TTL, turn elapsed=16s >= 15s)
+        now = 26_000;
+        const reaped = sm.reapStaleSubagents();
+        assert.equal(reaped.prunedCount, 1);
+        assert.equal(reaped.status, PresenceStatus.WAITING_REVIEW);
+        assert.equal(completed.length, 1);
+        assert.equal(completed[0].durationSeconds, 16);
+        assert.equal(completed[0].toolCalls, 1);
+        assert.equal(completed[0].peakAgents, 2);
+        assert.equal(completed[0].completedAt, 26_000);
+
+        // Calling reapStaleSubagents or handleHook again must not double-fire
+        now = 30_000;
+        sm.reapStaleSubagents();
+        await sm.handleHook({ event: "PostInvocation", conversationId: "root" });
+        assert.equal(completed.length, 1);
+
+        // Subagent-only workspace pruned to STOPPED resets turn fields without emitting
+        const dirSub = fs.mkdtempSync(path.join(os.tmpdir(), "turn-sub-only-"));
+        try {
+            now = 50_000;
+            await sm.handleHook({ event: "PreToolUse", conversationId: "sub-only", isSubagent: true, cwd: dirSub, toolName: "read_file" });
+            now = 70_000; // > 5s TTL and > 15s notifyMinSeconds
+            const subReaped = sm.reapStaleSubagents();
+            assert.equal(subReaped.prunedCount, 1);
+            assert.equal(completed.length, 1);
+
+            // Subsequent primary turn in same workspace starts fresh
+            now = 80_000;
+            await sm.handleHook({ event: "PreInvocation", conversationId: "fresh-root", cwd: dirSub });
+            now = 95_000;
+            await sm.handleHook({ event: "Stop", conversationId: "fresh-root", cwd: dirSub, terminationReason: "NO_TOOL_CALL" });
+            assert.equal(completed.length, 2);
+            assert.equal(completed[1].durationSeconds, 15);
+            assert.equal(completed[1].toolCalls, 0);
+            assert.equal(completed[1].peakAgents, 1);
+        } finally {
+            fs.rmSync(dirSub, { recursive: true, force: true });
+        }
+    });
+
+    it("omits repoName, branch, and repoUrl in stealth privacyProfile while keeping duration, toolCalls, peakAgents, and webhookUrl", async () => {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "turn-stealth-"));
+        try {
+            execFileSync("git", ["init"], { cwd: tmpDir, stdio: "ignore" });
+            execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: tmpDir, stdio: "ignore" });
+            execFileSync("git", ["config", "user.name", "Test User"], { cwd: tmpDir, stdio: "ignore" });
+            execFileSync("git", ["checkout", "-b", "secret-branch"], { cwd: tmpDir, stdio: "ignore" });
+            execFileSync("git", ["commit", "--allow-empty", "-m", "init"], { cwd: tmpDir, stdio: "ignore" });
+            execFileSync("git", ["config", "remote.origin.url", "https://github.com/org/private-repo.git"], { cwd: tmpDir, stdio: "ignore" });
+
+            let now = 5_000;
+            const completed: CompletedTurnSummary[] = [];
+            const sm = new PresenceStateMachine(
+                {
+                    ...DEFAULT_CONFIG,
+                    privacyProfile: "stealth",
+                    showRepoButton: true,
+                    notifyMinSeconds: 30,
+                    webhookUrl: "https://discord.com/api/webhooks/1/tok"
+                },
+                { now: () => now, onTurnCompleted: (s) => completed.push(s) }
+            );
+
+            await sm.handleHook({ event: "PreInvocation", conversationId: "c-stealth", cwd: tmpDir });
+            await sm.handleHook({ event: "PreToolUse", conversationId: "c-stealth", cwd: tmpDir, toolName: "read_file" });
+            now += 35_000;
+            await sm.handleHook({ event: "Stop", conversationId: "c-stealth", cwd: tmpDir, terminationReason: "NO_TOOL_CALL" });
+
+            assert.equal(completed.length, 1);
+            assert.equal(completed[0].privacyProfile, "stealth");
+            assert.equal(completed[0].durationSeconds, 35);
+            assert.equal(completed[0].toolCalls, 1);
+            assert.equal(completed[0].peakAgents, 1);
+            assert.equal(completed[0].webhookUrl, "https://discord.com/api/webhooks/1/tok");
+            assert.equal(completed[0].repoName, undefined);
+            assert.equal(completed[0].branch, undefined);
+            assert.equal(completed[0].repoUrl, undefined);
+        } finally {
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+    });
+
+    it("swallows exceptions thrown by onTurnCompleted in both handleHook and reapStaleSubagents", async () => {
+        let now = 1_000;
+        let callCount = 0;
+        const sm = new PresenceStateMachine(
+            { ...DEFAULT_CONFIG, notifyMinSeconds: 10 },
+            {
+                now: () => now,
+                subagentTtlMs: 5_000,
+                onTurnCompleted: () => {
+                    callCount++;
+                    throw new Error("listener boom");
+                }
+            }
+        );
+
+        await sm.handleHook({ event: "PreInvocation", conversationId: "c1" });
+        now += 15_000;
+        const act = await sm.handleHook({ event: "Stop", conversationId: "c1", terminationReason: "NO_TOOL_CALL" });
+        assert.equal(callCount, 1);
+        assert.equal(act?.details, "Waiting for user review");
+
+        now += 1_000;
+        await sm.handleHook({ event: "PreInvocation", conversationId: "c2" });
+        await sm.handleHook({ event: "PreInvocation", conversationId: "sub2", isSubagent: true });
+        now += 2_000;
+        await sm.handleHook({ event: "Stop", conversationId: "c2", terminationReason: "NO_TOOL_CALL" });
+        now += 10_000;
+        const reaped = sm.reapStaleSubagents();
+        assert.equal(callCount, 2);
+        assert.equal(reaped.prunedCount, 1);
+        assert.equal(reaped.status, PresenceStatus.WAITING_REVIEW);
     });
 });

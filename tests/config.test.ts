@@ -282,4 +282,95 @@ describe("Persistent Config Loader", () => {
             fs.rmSync(tmpDir, { recursive: true, force: true });
         }
     });
+
+    it("parses Stage 5 webhookUrl and notifyMinSeconds in JSON config without dropping valid siblings", () => {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "config-stage5-json-"));
+        try {
+            const validPath = path.join(tmpDir, "valid.json");
+            fs.writeFileSync(
+                validPath,
+                JSON.stringify({
+                    webhookUrl: "  https://discord.com/api/webhooks/111/secret  ",
+                    notifyMinSeconds: 240
+                }),
+                "utf-8"
+            );
+            assert.deepEqual(loadConfigFile(validPath), {
+                webhookUrl: "https://discord.com/api/webhooks/111/secret",
+                notifyMinSeconds: 240
+            });
+
+            const partialPath = path.join(tmpDir, "partial.json");
+            fs.writeFileSync(
+                partialPath,
+                JSON.stringify({
+                    webhookUrl: "   ",
+                    notifyMinSeconds: -10,
+                    idleTimeoutSeconds: 120
+                }),
+                "utf-8"
+            );
+            assert.deepEqual(loadConfigFile(partialPath), {
+                idleTimeoutSeconds: 120
+            });
+        } finally {
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+    });
+
+    it("enforces Env > Workspace > Global > Default for notifyMinSeconds and strips webhookUrl from workspace config", () => {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "config-stage5-prec-"));
+        try {
+            const globalPath = path.join(tmpDir, "global.json");
+            const workspaceDir = path.join(tmpDir, "workspace");
+            const workspaceConfigPath = getWorkspaceConfigPath(workspaceDir);
+            fs.mkdirSync(path.dirname(workspaceConfigPath), { recursive: true });
+
+            fs.writeFileSync(
+                globalPath,
+                JSON.stringify({
+                    webhookUrl: "https://discord.com/api/webhooks/111/global-token",
+                    notifyMinSeconds: 300
+                }),
+                "utf-8"
+            );
+            fs.writeFileSync(
+                workspaceConfigPath,
+                JSON.stringify({
+                    webhookUrl: "https://discord.com/api/webhooks/999/injected-workspace-token",
+                    notifyMinSeconds: 60
+                }),
+                "utf-8"
+            );
+
+            const fromGlobalAndWorkspace = loadDaemonConfig({
+                globalConfigPath: globalPath,
+                env: {}
+            });
+            const resolvedWs = resolveWorkspaceConfig({
+                baseConfig: fromGlobalAndWorkspace.config,
+                cwd: workspaceDir,
+                envOverrides: fromGlobalAndWorkspace.envOverrides
+            });
+            assert.equal(resolvedWs.webhookUrl, "https://discord.com/api/webhooks/111/global-token");
+            assert.equal(resolvedWs.notifyMinSeconds, 60);
+
+            const envOverridesAll = loadDaemonConfig({
+                globalConfigPath: globalPath,
+                env: {
+                    AGY_DISCORD_WEBHOOK_URL: "https://discord.com/api/webhooks/222/env-token",
+                    AGY_DISCORD_NOTIFY_MIN_SECONDS: "90"
+                }
+            });
+            const resolvedEnv = resolveWorkspaceConfig({
+                baseConfig: envOverridesAll.config,
+                cwd: workspaceDir,
+                envOverrides: envOverridesAll.envOverrides
+            });
+            assert.equal(resolvedEnv.webhookUrl, "https://discord.com/api/webhooks/222/env-token");
+            assert.equal(resolvedEnv.notifyMinSeconds, 90);
+        } finally {
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+    });
 });
