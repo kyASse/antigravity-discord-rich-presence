@@ -167,6 +167,8 @@ When running autonomous or `/goal` workflows, configure `AGY_DISCORD_WEBHOOK_URL
 
 ### Custom `AGY_DISCORD_CLIENT_ID` Asset Checklist
 
+All 29 ready-to-upload `512×512` PNG files (5 core assets + 24 colored tech stack badges) are pre-generated in [`assets/discord-rpc/`](./assets/discord-rpc/) for bulk upload, and can be regenerated anytime via `npm run assets:generate`.
+
 If you use your own Discord Application ID via `AGY_DISCORD_CLIENT_ID` (or `"clientId"` in global config), upload the following **Rich Presence Art Asset** keys in the [Discord Developer Portal](https://discord.com/developers/applications) under **Rich Presence → Art Assets** so all status icons render properly:
 
 #### Mandatory Core Asset Keys
@@ -242,6 +244,16 @@ Run the automated test suite (including unit, IPC, state machine, sanitizer, and
 ```bash
 npm test
 ```
+
+---
+
+## Credits & Icon Attribution
+
+Pre-generated Rich Presence PNG assets in [`assets/discord-rpc/`](./assets/discord-rpc/) are derived from the following open-source icon sets:
+
+- **[Devicon](https://devicon.dev)** ([GitHub](https://github.com/devicons/devicon), MIT License) — 24 colored tech stack icons (`typescript`, `javascript`, `python`, `rust`, `go`, `java`, `kotlin`, `dart`, `csharp`, `cpp`, `c_lang`, `ruby`, `php`, `swift`, `html`, `css`, `vue`, `svelte`, `json`, `yaml`, `markdown`, `shell`, `sql`, `docker`).
+- **[Tabler Icons](https://tabler.io/icons)** ([GitHub](https://github.com/tabler/tabler-icons), MIT License) — 4 core status badge icons (`brain`, `gear` from `settings`, `hourglass`, `zzz`).
+- **Antigravity Logo** — `antigravity.png` is the Antigravity application icon.
 
 ---
 
