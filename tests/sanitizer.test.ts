@@ -1,6 +1,13 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { sanitizeGitUrl, sanitizeCommand, mapToolToAction } from "../src/sanitizer";
+import {
+    sanitizeGitUrl,
+    sanitizeCommand,
+    isSensitiveFilename,
+    mapToolToAction,
+    truncateRpcText,
+    validateRpcButtonUrl
+} from "../src/sanitizer";
 
 describe("Sanitizer", () => {
     it("strips credentials from HTTP/HTTPS/SSH git remote urls", () => {
@@ -71,5 +78,112 @@ describe("Sanitizer", () => {
         assert.equal(mapToolToAction("invoke_subagent", {}), "Dispatching Subagent");
         assert.equal(mapToolToAction("search_web", {}), "Searching web documentation");
         assert.equal(mapToolToAction("unknown_tool", {}), "Executing unknown_tool");
+    });
+
+    it("truncates RPC fields cleanly by Unicode codepoints and enforces >= 2 chars", () => {
+        assert.equal(truncateRpcText("a", 128), undefined);
+        assert.equal(truncateRpcText("  ", 128), undefined);
+        assert.equal(truncateRpcText("ab", 128), "ab");
+        assert.equal(truncateRpcText("abc", 1), undefined);
+        assert.equal(truncateRpcText("abc", 0), undefined);
+        assert.equal(truncateRpcText("abc", -5), undefined);
+        assert.equal(truncateRpcText("abc", Number.NaN), undefined);
+        assert.equal(truncateRpcText("abcd", 2), "ab");
+
+        const longEmoji = "🚀".repeat(140);
+        const truncated = truncateRpcText(longEmoji, 128)!;
+        assert.equal(Array.from(truncated).length, 128);
+        assert.ok(truncated.endsWith("..."));
+        assert.ok(!truncated.includes("\uFFFD"));
+
+        const mixed = "a".repeat(126) + "🚀".repeat(3);
+        const truncatedMixed = truncateRpcText(mixed, 128)!;
+        assert.equal(Array.from(truncatedMixed).length, 128);
+        assert.ok(truncatedMixed.endsWith("..."));
+        assert.ok(!truncatedMixed.includes("\uFFFD"));
+    });
+
+    it("validates RPC button URL scheme and 512-char limit", () => {
+        assert.equal(validateRpcButtonUrl("https://github.com/org/repo"), "https://github.com/org/repo");
+        assert.equal(validateRpcButtonUrl("ftp://example.com/repo"), undefined);
+        assert.equal(validateRpcButtonUrl("https://github.com/" + "a".repeat(500)), undefined);
+    });
+
+    it("sanitizes toolSummary secrets when privacyMode is false", () => {
+        assert.equal(
+            mapToolToAction("run_command", { toolSummary: "Deploy using TOKEN=ghp_1234567890abcdef" }, false),
+            "Running: Deploy using TOKEN=***"
+        );
+    });
+
+    it("detects sensitive filenames while allowing normal source files", () => {
+        const sensitive = [
+            ".env",
+            ".env.local",
+            "/app/.env.production",
+            "C:\\keys\\server.pem",
+            "private.key",
+            "cert.p12",
+            "bundle.pfx",
+            "keystore.jks",
+            "app.keystore",
+            "putty.ppk",
+            "/home/user/.ssh/id_rsa",
+            "id_ed25519",
+            "id_ecdsa",
+            "id_dsa",
+            ".npmrc",
+            ".pypirc",
+            ".netrc",
+            ".htpasswd",
+            ".pgpass",
+            "secrets.json",
+            "client_secret.yaml",
+            "credentials.json",
+            "aws-credentials.toml",
+            "service-account-prod.json"
+        ];
+        for (const file of sensitive) {
+            assert.equal(isSensitiveFilename(file), true, `Expected sensitive: ${file}`);
+        }
+
+        const safe = [
+            "src/index.ts",
+            "src/config.ts",
+            "src/tokenizer.ts",
+            "src/auth.ts",
+            "/home/user/.ssh/id_rsa.pub",
+            ""
+        ];
+        for (const file of safe) {
+            assert.equal(isSensitiveFilename(file), false, `Expected non-sensitive: ${file}`);
+        }
+    });
+
+    it("applies balanced vs showcase vs stealth rules in mapToolToAction", () => {
+        assert.equal(mapToolToAction("read_file", { Path: "/app/.env.production" }, "balanced"), "Reading sensitive file");
+        assert.equal(mapToolToAction("edit_file", { Path: "C:\\repo\\secrets.json" }, "balanced"), "Editing sensitive file");
+        assert.equal(mapToolToAction("read_file", { Path: "src/index.ts" }, "balanced"), "Reading index.ts");
+        assert.equal(
+            mapToolToAction("run_command", { toolSummary: "Deploy app", CommandLine: "npm run deploy --token=abc" }, "balanced"),
+            "Running: npm"
+        );
+        assert.equal(mapToolToAction("run_command", { toolSummary: "Deploy app" }, "balanced"), "Running command");
+
+        assert.equal(mapToolToAction("read_file", { Path: "/app/.env" }, "showcase"), "Reading sensitive file");
+        assert.equal(mapToolToAction("write_file", { Path: "/app/id_rsa" }, "showcase"), "Editing sensitive file");
+        assert.equal(
+            mapToolToAction("run_command", { toolSummary: "Deploy using TOKEN=ghp_123456" }, "showcase"),
+            "Running: Deploy using TOKEN=***"
+        );
+        assert.equal(
+            mapToolToAction("run_command", { CommandLine: "npm test -- --grep auth" }, "showcase"),
+            "Running: npm test -- --grep auth"
+        );
+
+        assert.equal(
+            mapToolToAction("run_command", { toolSummary: "Secret", CommandLine: "git status" }, "stealth"),
+            "Running: git"
+        );
     });
 });

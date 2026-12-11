@@ -20,9 +20,12 @@ This plugin displays your real-time agent activity, current project, Git branch,
   - Generates clickable Discord buttons pointing to your repository (GitHub, GitLab, Bitbucket).
 - **Privacy & Security First**:
   - Automatic scrubbing of sensitive tokens, bearer secrets, passwords, and private credentials from tool arguments and remote Git URLs.
-  - Built-in `privacyMode` to hide repository links and mask command details.
+  - 3-tier privacy profiles (`stealth`, `balanced`, `showcase`) with automatic redaction of sensitive filenames (`.env*`, `*.pem`, `*secret*`, `*credentials*`, `id_rsa`, etc.).
 - **Idle Inactivity Detection**:
   - Transitions to `Idle (awaiting instructions)` after a configurable timeout (default: 5 minutes) when waiting for user review.
+- **Long-Running Task Notifier (`/goal` Companion)**:
+  - Optionally sends a Discord Webhook notification when a long-running agent turn (`>= 180s` by default) finishes and awaits review (`WAITING_REVIEW`).
+  - Fire-and-forget HTTPS delivery with a 2.5s timeout that never stalls hooks or exposes webhook secrets in workspace configs.
 
 ---
 
@@ -84,32 +87,132 @@ After cloning, **restart Antigravity App** (or start a new conversation session)
 
 ## Configuration
 
-The plugin works out of the box with zero configuration. You can customize behavior using environment variables:
+The plugin works out of the box with zero configuration. Settings are resolved using the following precedence (highest to lowest):
+
+`Environment Variables > Workspace Config (.agents/discord-rpc.json) > Global Config (~/.gemini/antigravity-discord-rpc.json) > Defaults`
+
+### Privacy Profiles (`privacyProfile`)
+
+| Profile | Repo & Branch | Action Details | Sensitive Files (`.env*`, `*.pem`, `id_rsa`, etc.) | Repo Button & Party |
+| :--- | :--- | :--- | :--- | :--- |
+| `stealth` | Hidden | `"Working in Antigravity"` + timer only | Hidden | Hidden |
+| `balanced` *(Default)* | Shown | Non-sensitive filenames + base command (`Running: npm`) | Redacted (`Reading/Editing sensitive file`) | Shown |
+| `showcase` | Shown | Non-sensitive filenames + full sanitized command/summary | Redacted (`Reading/Editing sensitive file`) | Shown |
+
+> [!TIP]
+> Setting `AGY_DISCORD_PRIVACY_MODE=true` (or `"privacyMode": true` in JSON) automatically maps to the `stealth` profile for backward compatibility.
+
+### Environment Variables
 
 | Variable | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `AGY_DISCORD_CLIENT_ID` | `string` | `1568484776703299726` | Custom Discord Application Client ID |
-| `AGY_DISCORD_PRIVACY_MODE` | `boolean` | `false` | When `true`, hides repository buttons and obscures command details |
+| `AGY_DISCORD_CLIENT_ID` | `string` | `1568484776703299726` | Custom Discord Application Client ID *(daemon-level)* |
+| `AGY_DISCORD_PRIVACY_PROFILE` | `string` | `"balanced"` | Privacy preset: `"stealth"`, `"balanced"`, or `"showcase"` |
+| `AGY_DISCORD_PRIVACY_MODE` | `boolean` | `false` | Legacy flag: when `true` (and profile unset), maps to `"stealth"` |
 | `AGY_DISCORD_IDLE_TIMEOUT` | `number` | `300` | Inactivity idle timeout in seconds (default: 5 minutes) |
-| `AGY_DISCORD_SHOW_REPO_BUTTON` | `boolean` | `true` | Show clickable "View Repository" action button |
-
----
-
-## Development & Contributing
-
-If you wish to modify the source code or contribute:
-
-```bash
-git clone https://github.com/kyASse/antigravity-discord-rich-presence.git
-cd antigravity-discord-rich-presence
-npm install
-npm test       # Run full automated test suite (37 tests)
-npm run build  # Rebuild standalone binaries in bin/
-```
-| `AGY_DISCORD_IDLE_TIMEOUT` | `number` | `300` | Inactivity idle timeout in seconds (default: 5 minutes) |
-| `AGY_DISCORD_SHOW_REPO_BUTTON` | `boolean` | `true` | Whether to display "View Repository" button |
+| `AGY_DISCORD_WATCHDOG_TIMEOUT` | `number` | `1800` | Watchdog inactivity shutdown timeout in seconds *(daemon-level)* |
+| `AGY_DISCORD_SUBAGENT_TTL` | `number` | `600` | Orphaned subagent expiry TTL in seconds *(daemon-level, default: 10 minutes)* |
+| `AGY_DISCORD_SHOW_REPO_BUTTON` | `boolean` | `true` | Show clickable Git action button (`"View Branch"` or `"View Repository"`) |
+| `AGY_DISCORD_SHOW_BRANCH_URL` | `boolean` | `true` | Link Button 1 directly to the tracked branch (`"View Branch"`) when an upstream exists on GitHub, GitLab, or Bitbucket; falls back to root `"View Repository"` otherwise |
+| `AGY_DISCORD_CUSTOM_BUTTON_LABEL` | `string` | *(optional)* | Companion Button 2 label (2–32 chars, truncated to 32); requires `AGY_DISCORD_CUSTOM_BUTTON_URL` |
+| `AGY_DISCORD_CUSTOM_BUTTON_URL` | `string` | *(optional)* | Companion Button 2 destination URL (`http:`/`https:`, max 512 chars); requires `AGY_DISCORD_CUSTOM_BUTTON_LABEL` |
+| `AGY_DISCORD_TECH_STACK_ICONS` | `"auto" \| boolean` | `"auto"` | Contextual tech stack icons (`"auto"` enables for default `clientId` and disables for custom `clientId`; `true`/`false` force on/off) |
+| `AGY_DISCORD_TECH_STACK_ICON_SLOT` | `"small" \| "large"` | `"small"` | Where to display detected tech stack icons (`"small"` badge during tool execution, or `"large"` main image) |
+| `AGY_DISCORD_WEBHOOK_URL` | `string` | *(optional)* | Discord Webhook URL (`https://discord.com/api/webhooks/...`) for long-running task completion alerts *(Global Config & Env Var only)* |
+| `AGY_DISCORD_NOTIFY_MIN_SECONDS` | `number` | `180` | Minimum active turn duration in seconds before dispatching a webhook notification |
 | `AGY_AUTO_SPAWN` | `boolean` | `true` | Set to `false` to disable auto-spawning the daemon |
 | `AGY_IPC_PATH` | `string` | Auto-detected | Custom IPC pipe or socket path |
+
+### Persistent JSON Configuration
+
+Instead of environment variables, you can persist settings in optional JSON files:
+
+- **Global User Config** *(daemon-level & default preferences)*: `~/.gemini/antigravity-discord-rpc.json` (Windows: `%USERPROFILE%\.gemini\antigravity-discord-rpc.json`)
+- **Workspace Config** *(per-project overrides, refreshed every 5s)*: `<workspace>/.agents/discord-rpc.json`
+
+Example JSON configuration:
+
+```json
+{
+  "clientId": "1568484776703299726",
+  "privacyProfile": "balanced",
+  "idleTimeoutSeconds": 300,
+  "showRepoButton": true,
+  "showBranchUrl": true,
+  "customButtonLabel": "Docs",
+  "customButtonUrl": "https://example.com/docs",
+  "techStackIcons": "auto",
+  "techStackIconSlot": "small",
+  "webhookUrl": "https://discord.com/api/webhooks/123456789/your-token",
+  "notifyMinSeconds": 180,
+  "watchdogTimeoutSeconds": 1800,
+  "subagentTtlSeconds": 600
+}
+```
+
+> [!NOTE]
+> **Daemon-Level vs. Workspace-Level Keys:** `clientId`, `watchdogTimeoutSeconds`, and `subagentTtlSeconds` apply at daemon startup (from Global Config and Environment Variables) and are ignored if placed in `.agents/discord-rpc.json`. Likewise, `webhookUrl` (`AGY_DISCORD_WEBHOOK_URL`) is **only** supported in Environment Variables and Global Config (`~/.gemini/antigravity-discord-rpc.json`), and is **ignored** in `.agents/discord-rpc.json` to prevent accidentally committing webhook secrets to Git. Both Global Config (`~/.gemini/antigravity-discord-rpc.json`) and Workspace Configs (`.agents/discord-rpc.json`) support `privacyProfile`, `privacyMode`, `idleTimeoutSeconds`, `showRepoButton`, `showBranchUrl`, `customButtonLabel`, `customButtonUrl`, `techStackIcons`, `techStackIconSlot`, and `notifyMinSeconds`, allowing per-repository customization. Missing or malformed JSON files are safely ignored.
+
+### Long-Running Task Notifications (`/goal` Companion)
+
+When running autonomous or `/goal` workflows, configure `AGY_DISCORD_WEBHOOK_URL` (or `"webhookUrl"` in `~/.gemini/antigravity-discord-rpc.json`) to receive a Discord embed notification as soon as a long-running task finishes and waits for your review:
+
+- **Per-Workspace Turn Tracking**: An active turn starts on the first `PreInvocation` or `PreToolUse` event in a workspace, accumulating elapsed duration, `PreToolUse` step counts, and peak concurrent agents.
+- **Trigger & Reset Rules**: A notification dispatches when the active turn transitions to `WAITING_REVIEW` (including when the last subagent completes or expires via TTL recovery) and `duration >= notifyMinSeconds` (default `180`s, configurable across `Env > Workspace > Global > Default`). Explicit cancellations (`Stop` without `NO_TOOL_CALL`) and `SessionEnd` reset turn metrics without notifying.
+- **Privacy-Aware Embeds**:
+  - `stealth`: Sends only `"Antigravity Task Ready for Review"` with `Duration` and `Status` (`Waiting for review`)—no project name, branch, tool count, or URL.
+  - `balanced`: Includes `Project`, `Branch`, `Duration`, and `Steps` (`toolCalls`).
+  - `showcase`: Includes everything in `balanced`, plus `Agents` (`peakAgents` when `> 1`) and a clickable repository title link (`url`) when available.
+- **Security & Non-Blocking Delivery**: Only official Discord `https://` webhook URLs (`discord.com`, `ptb.discord.com`, `canary.discord.com`, `discordapp.com`) without credentials or custom ports are accepted. Delivery runs fire-and-forget with a **2.5s timeout**, never stalling hook execution and never logging webhook tokens or URLs on failure.
+
+### Custom `AGY_DISCORD_CLIENT_ID` Asset Checklist
+
+All 29 ready-to-upload `512×512` PNG files (5 core assets + 24 colored tech stack badges) are pre-generated in [`assets/discord-rpc/`](./assets/discord-rpc/) for bulk upload, and can be regenerated anytime via `npm run assets:generate`.
+
+If you use your own Discord Application ID via `AGY_DISCORD_CLIENT_ID` (or `"clientId"` in global config), upload the following **Rich Presence Art Asset** keys in the [Discord Developer Portal](https://discord.com/developers/applications) under **Rich Presence → Art Assets** so all status icons render properly:
+
+#### Mandatory Core Asset Keys
+
+- [ ] `antigravity` *(Large image — main Antigravity icon)*
+- [ ] `brain` *(Small image — `THINKING` state)*
+- [ ] `gear` *(Small image — `EXECUTING_TOOL` state)*
+- [ ] `hourglass` *(Small image — `WAITING_REVIEW` state)*
+- [ ] `zzz` *(Small image — `IDLE` state)*
+
+#### Optional Tech Stack Asset Keys
+
+> [!NOTE]
+> When using a custom `AGY_DISCORD_CLIENT_ID` (`clientId`), `techStackIcons: "auto"` (the default) **automatically disables tech stack icons** and falls back to the core `gear` / `antigravity` assets so missing icons never render blank. After uploading the desired keys below to your custom Discord Application, explicitly set `"techStackIcons": true` in JSON config or `AGY_DISCORD_TECH_STACK_ICONS=true` in your environment to enable them.
+
+| Uploaded | Asset Key | Label | File Extensions / Manifest Triggers |
+| :---: | :--- | :--- | :--- |
+| [ ] | `typescript` | `TypeScript` | `.ts`, `.tsx`, `.mts`, `.cts`, `tsconfig.json` |
+| [ ] | `javascript` | `JavaScript` | `.js`, `.jsx`, `.mjs`, `.cjs`, `package.json` |
+| [ ] | `python` | `Python` | `.py`, `.pyw`, `.pyi`, `pyproject.toml`, `requirements.txt`, `Pipfile`, `setup.py` |
+| [ ] | `rust` | `Rust` | `.rs`, `Cargo.toml` |
+| [ ] | `go` | `Go` | `.go`, `go.mod` |
+| [ ] | `java` | `Java` | `.java`, `pom.xml`, `build.gradle` |
+| [ ] | `kotlin` | `Kotlin` | `.kt`, `.kts`, `build.gradle.kts` |
+| [ ] | `dart` | `Dart` | `.dart`, `pubspec.yaml` |
+| [ ] | `csharp` | `C#` | `.cs` |
+| [ ] | `cpp` | `C++` | `.cpp`, `.cc`, `.cxx`, `.hpp`, `.hh`, `.hxx`, `CMakeLists.txt` |
+| [ ] | `c_lang` | `C Language` | `.c`, `.h` |
+| [ ] | `ruby` | `Ruby` | `.rb`, `.rake`, `Gemfile` |
+| [ ] | `php` | `PHP` | `.php`, `composer.json` |
+| [ ] | `swift` | `Swift` | `.swift`, `Package.swift` |
+| [ ] | `html` | `HTML` | `.html`, `.htm` |
+| [ ] | `css` | `CSS` | `.css`, `.scss`, `.sass`, `.less` |
+| [ ] | `vue` | `Vue` | `.vue` |
+| [ ] | `svelte` | `Svelte` | `.svelte` |
+| [ ] | `json` | `JSON` | `.json`, `.jsonc`, `.json5` |
+| [ ] | `yaml` | `YAML` | `.yml`, `.yaml` |
+| [ ] | `markdown` | `Markdown` | `.md`, `.mdx` |
+| [ ] | `shell` | `Shell` | `.sh`, `.bash`, `.zsh`, `.ps1`, `.psm1`, `.bat`, `.cmd` |
+| [ ] | `sql` | `SQL` | `.sql` |
+| [ ] | `docker` | `Docker` | `Dockerfile`, `Dockerfile.*`, `docker-compose.yml`, `docker-compose.yaml`, `compose.yml`, `compose.yaml`, `.dockerfile` |
+
+> [!NOTE]
+> **Action Buttons on Your Own Profile:** Discord Desktop intentionally disables clicking Rich Presence action buttons—both Git links (`"View Repository"` / `"View Branch"`) and custom companion buttons (`customButtonLabel` / `customButtonUrl`)—when viewing your own profile preview. Other Discord users viewing your profile can click these buttons normally.
 
 ---
 
@@ -119,6 +222,15 @@ npm run build  # Rebuild standalone binaries in bin/
 - Node.js >= 20.0.0
 - npm
 
+### Setup
+If you wish to modify the source code or contribute:
+
+```bash
+git clone https://github.com/kyASse/antigravity-discord-rich-presence.git
+cd antigravity-discord-rich-presence
+npm install
+```
+
 ### Build
 Bundle the standalone executables in `bin/` using `esbuild`:
 
@@ -127,11 +239,21 @@ npm run build
 ```
 
 ### Run Tests
-Run the comprehensive test suite (including unit, IPC, state machine, sanitizer, and end-to-end tests):
+Run the automated test suite (including unit, IPC, state machine, sanitizer, and end-to-end tests):
 
 ```bash
 npm test
 ```
+
+---
+
+## Credits & Icon Attribution
+
+Pre-generated Rich Presence PNG assets in [`assets/discord-rpc/`](./assets/discord-rpc/) are derived from the following open-source icon sets:
+
+- **[Devicon](https://devicon.dev)** ([GitHub](https://github.com/devicons/devicon), MIT License) — 24 colored tech stack icons (`typescript`, `javascript`, `python`, `rust`, `go`, `java`, `kotlin`, `dart`, `csharp`, `cpp`, `c_lang`, `ruby`, `php`, `swift`, `html`, `css`, `vue`, `svelte`, `json`, `yaml`, `markdown`, `shell`, `sql`, `docker`).
+- **[Tabler Icons](https://tabler.io/icons)** ([GitHub](https://github.com/tabler/tabler-icons), MIT License) — 4 core status badge icons (`brain`, `gear` from `settings`, `hourglass`, `zzz`).
+- **Antigravity Logo** — `antigravity.png` is the Antigravity application icon.
 
 ---
 

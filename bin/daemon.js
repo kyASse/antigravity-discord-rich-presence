@@ -6937,7 +6937,7 @@ var require_IPC = __commonJS({
         }
       }
     ];
-    var createSocket = async (path4) => {
+    var createSocket = async (path6) => {
       return new Promise((resolve, reject) => {
         const onError = () => {
           socket.removeListener("connect", onConnect);
@@ -6948,10 +6948,10 @@ var require_IPC = __commonJS({
           resolve(socket);
         };
         let socket;
-        if (typeof path4 === "string")
-          socket = node_net_1.default.createConnection(path4);
+        if (typeof path6 === "string")
+          socket = node_net_1.default.createConnection(path6);
         else
-          socket = node_net_1.default.createConnection(path4[0], path4[1]);
+          socket = node_net_1.default.createConnection(path6[0], path6[1]);
         socket.once("connect", onConnect);
         socket.once("error", onError);
       });
@@ -7032,8 +7032,8 @@ var require_IPC = __commonJS({
 ${useablePath.map((x) => Array.isArray(x) ? `${x[1]}:${x[0]}` : x).join("\n")}`);
           if (useablePath.length === 0)
             return reject(new RPCError_1.RPCError(Transport_1.CUSTOM_RPC_ERROR_CODE.COULD_NOT_FIND_CLIENT, "Unable to find any Discord client"));
-          for (const path4 of useablePath) {
-            const socket = await createSocket(path4).catch(() => void 0);
+          for (const path6 of useablePath) {
+            const socket = await createSocket(path6).catch(() => void 0);
             if (socket)
               return resolve(socket);
           }
@@ -8066,13 +8066,13 @@ var require_ClientUser = __commonJS({
       async openGiftCodeBrowser(code) {
         return (await this.client.request("GIFT_CODE_BROWSER", { code })).data;
       }
-      async brainTreePopupBridgeCallback(state, path4, query) {
-        return (await this.client.request("BRAINTREE_POPUP_BRIDGE_CALLBACK", { state, path: path4, query })).data;
+      async brainTreePopupBridgeCallback(state, path6, query) {
+        return (await this.client.request("BRAINTREE_POPUP_BRIDGE_CALLBACK", { state, path: path6, query })).data;
       }
-      async billingPopupBridgeCallback(state, path4, query, paymentSourceType) {
+      async billingPopupBridgeCallback(state, path6, query, paymentSourceType) {
         return (await this.client.request("BILLING_POPUP_BRIDGE_CALLBACK", {
           state,
-          path: path4,
+          path: path6,
           query,
           payment_source_type: paymentSourceType
         })).data;
@@ -9068,14 +9068,14 @@ var require_util = __commonJS({
         }
         const port = url.port != null ? url.port : url.protocol === "https:" ? 443 : 80;
         let origin = url.origin != null ? url.origin : `${url.protocol || ""}//${url.hostname || ""}:${port}`;
-        let path4 = url.path != null ? url.path : `${url.pathname || ""}${url.search || ""}`;
+        let path6 = url.path != null ? url.path : `${url.pathname || ""}${url.search || ""}`;
         if (origin[origin.length - 1] === "/") {
           origin = origin.slice(0, origin.length - 1);
         }
-        if (path4 && path4[0] !== "/") {
-          path4 = `/${path4}`;
+        if (path6 && path6[0] !== "/") {
+          path6 = `/${path6}`;
         }
-        return new URL(`${origin}${path4}`);
+        return new URL(`${origin}${path6}`);
       }
       if (!isHttpOrHttpsPrefixed(url.origin || url.protocol)) {
         throw new InvalidArgumentError("Invalid URL protocol: the URL must start with `http:` or `https:`.");
@@ -9526,39 +9526,39 @@ var require_diagnostics = __commonJS({
       });
       diagnosticsChannel.channel("undici:client:sendHeaders").subscribe((evt) => {
         const {
-          request: { method, path: path4, origin }
+          request: { method, path: path6, origin }
         } = evt;
-        debuglog("sending request to %s %s/%s", method, origin, path4);
+        debuglog("sending request to %s %s/%s", method, origin, path6);
       });
       diagnosticsChannel.channel("undici:request:headers").subscribe((evt) => {
         const {
-          request: { method, path: path4, origin },
+          request: { method, path: path6, origin },
           response: { statusCode }
         } = evt;
         debuglog(
           "received response to %s %s/%s - HTTP %d",
           method,
           origin,
-          path4,
+          path6,
           statusCode
         );
       });
       diagnosticsChannel.channel("undici:request:trailers").subscribe((evt) => {
         const {
-          request: { method, path: path4, origin }
+          request: { method, path: path6, origin }
         } = evt;
-        debuglog("trailers received from %s %s/%s", method, origin, path4);
+        debuglog("trailers received from %s %s/%s", method, origin, path6);
       });
       diagnosticsChannel.channel("undici:request:error").subscribe((evt) => {
         const {
-          request: { method, path: path4, origin },
+          request: { method, path: path6, origin },
           error
         } = evt;
         debuglog(
           "request to %s %s/%s errored - %s",
           method,
           origin,
-          path4,
+          path6,
           error.message
         );
       });
@@ -9607,9 +9607,9 @@ var require_diagnostics = __commonJS({
         });
         diagnosticsChannel.channel("undici:client:sendHeaders").subscribe((evt) => {
           const {
-            request: { method, path: path4, origin }
+            request: { method, path: path6, origin }
           } = evt;
-          debuglog("sending request to %s %s/%s", method, origin, path4);
+          debuglog("sending request to %s %s/%s", method, origin, path6);
         });
       }
       diagnosticsChannel.channel("undici:websocket:open").subscribe((evt) => {
@@ -9672,7 +9672,7 @@ var require_request = __commonJS({
     var kHandler = Symbol("handler");
     var Request = class {
       constructor(origin, {
-        path: path4,
+        path: path6,
         method,
         body,
         headers,
@@ -9687,11 +9687,11 @@ var require_request = __commonJS({
         expectContinue,
         servername
       }, handler) {
-        if (typeof path4 !== "string") {
+        if (typeof path6 !== "string") {
           throw new InvalidArgumentError("path must be a string");
-        } else if (path4[0] !== "/" && !(path4.startsWith("http://") || path4.startsWith("https://")) && method !== "CONNECT") {
+        } else if (path6[0] !== "/" && !(path6.startsWith("http://") || path6.startsWith("https://")) && method !== "CONNECT") {
           throw new InvalidArgumentError("path must be an absolute URL or start with a slash");
-        } else if (invalidPathRegex.test(path4)) {
+        } else if (invalidPathRegex.test(path6)) {
           throw new InvalidArgumentError("invalid request path");
         }
         if (typeof method !== "string") {
@@ -9757,7 +9757,7 @@ var require_request = __commonJS({
         this.completed = false;
         this.aborted = false;
         this.upgrade = upgrade || null;
-        this.path = query ? buildURL(path4, query) : path4;
+        this.path = query ? buildURL(path6, query) : path6;
         this.origin = origin;
         this.idempotent = idempotent == null ? method === "HEAD" || method === "GET" : idempotent;
         this.blocking = blocking == null ? false : blocking;
@@ -14450,7 +14450,7 @@ var require_client_h1 = __commonJS({
       return method !== "GET" && method !== "HEAD" && method !== "OPTIONS" && method !== "TRACE" && method !== "CONNECT";
     }
     function writeH1(client, request) {
-      const { method, path: path4, host, upgrade, blocking, reset } = request;
+      const { method, path: path6, host, upgrade, blocking, reset } = request;
       let { body, headers, contentLength } = request;
       const expectsPayload = method === "PUT" || method === "POST" || method === "PATCH" || method === "QUERY" || method === "PROPFIND" || method === "PROPPATCH";
       if (util.isFormDataLike(body)) {
@@ -14531,7 +14531,7 @@ var require_client_h1 = __commonJS({
       if (blocking) {
         socket[kBlocking] = true;
       }
-      let header = `${method} ${path4} HTTP/1.1\r
+      let header = `${method} ${path6} HTTP/1.1\r
 `;
       if (typeof host === "string") {
         header += `host: ${host}\r
@@ -15060,7 +15060,7 @@ var require_client_h2 = __commonJS({
     }
     function writeH2(client, request) {
       const session = client[kHTTP2Session];
-      const { method, path: path4, host, upgrade, expectContinue, signal, headers: reqHeaders } = request;
+      const { method, path: path6, host, upgrade, expectContinue, signal, headers: reqHeaders } = request;
       let { body } = request;
       if (upgrade) {
         util.errorRequest(client, request, new Error("Upgrade not supported for H2"));
@@ -15157,7 +15157,7 @@ var require_client_h2 = __commonJS({
         });
         return true;
       }
-      headers[HTTP2_HEADER_PATH] = path4;
+      headers[HTTP2_HEADER_PATH] = path6;
       headers[HTTP2_HEADER_SCHEME] = "https";
       const expectsPayload = method === "PUT" || method === "POST" || method === "PATCH";
       if (body && typeof body.read === "function") {
@@ -15510,9 +15510,9 @@ var require_redirect_handler = __commonJS({
           return this.handler.onHeaders(statusCode, headers, resume, statusText);
         }
         const { origin, pathname, search } = util.parseURL(new URL(this.location, this.opts.origin && new URL(this.opts.path, this.opts.origin)));
-        const path4 = search ? `${pathname}${search}` : pathname;
+        const path6 = search ? `${pathname}${search}` : pathname;
         this.opts.headers = cleanRequestHeaders(this.opts.headers, statusCode === 303, this.opts.origin !== origin);
-        this.opts.path = path4;
+        this.opts.path = path6;
         this.opts.origin = origin;
         this.opts.maxRedirections = 0;
         this.opts.query = null;
@@ -16751,10 +16751,10 @@ var require_proxy_agent = __commonJS({
         };
         const {
           origin,
-          path: path4 = "/",
+          path: path6 = "/",
           headers = {}
         } = opts;
-        opts.path = origin + path4;
+        opts.path = origin + path6;
         if (!("host" in headers) && !("Host" in headers)) {
           const { host } = new URL2(origin);
           headers.host = host;
@@ -18726,20 +18726,20 @@ var require_mock_utils = __commonJS({
       }
       return true;
     }
-    function safeUrl(path4) {
-      if (typeof path4 !== "string") {
-        return path4;
+    function safeUrl(path6) {
+      if (typeof path6 !== "string") {
+        return path6;
       }
-      const pathSegments = path4.split("?");
+      const pathSegments = path6.split("?");
       if (pathSegments.length !== 2) {
-        return path4;
+        return path6;
       }
       const qp = new URLSearchParams(pathSegments.pop());
       qp.sort();
       return [...pathSegments, qp.toString()].join("?");
     }
-    function matchKey(mockDispatch2, { path: path4, method, body, headers }) {
-      const pathMatch = matchValue(mockDispatch2.path, path4);
+    function matchKey(mockDispatch2, { path: path6, method, body, headers }) {
+      const pathMatch = matchValue(mockDispatch2.path, path6);
       const methodMatch = matchValue(mockDispatch2.method, method);
       const bodyMatch = typeof mockDispatch2.body !== "undefined" ? matchValue(mockDispatch2.body, body) : true;
       const headersMatch = matchHeaders(mockDispatch2, headers);
@@ -18761,7 +18761,7 @@ var require_mock_utils = __commonJS({
     function getMockDispatch(mockDispatches, key) {
       const basePath = key.query ? buildURL(key.path, key.query) : key.path;
       const resolvedPath = typeof basePath === "string" ? safeUrl(basePath) : basePath;
-      let matchedMockDispatches = mockDispatches.filter(({ consumed }) => !consumed).filter(({ path: path4 }) => matchValue(safeUrl(path4), resolvedPath));
+      let matchedMockDispatches = mockDispatches.filter(({ consumed }) => !consumed).filter(({ path: path6 }) => matchValue(safeUrl(path6), resolvedPath));
       if (matchedMockDispatches.length === 0) {
         throw new MockNotMatchedError(`Mock dispatch not matched for path '${resolvedPath}'`);
       }
@@ -18799,9 +18799,9 @@ var require_mock_utils = __commonJS({
       }
     }
     function buildKey(opts) {
-      const { path: path4, method, body, headers, query } = opts;
+      const { path: path6, method, body, headers, query } = opts;
       return {
-        path: path4,
+        path: path6,
         method,
         body,
         headers,
@@ -19264,10 +19264,10 @@ var require_pending_interceptors_formatter = __commonJS({
       }
       format(pendingInterceptors) {
         const withPrettyHeaders = pendingInterceptors.map(
-          ({ method, path: path4, data: { statusCode }, persist, times, timesInvoked, origin }) => ({
+          ({ method, path: path6, data: { statusCode }, persist, times, timesInvoked, origin }) => ({
             Method: method,
             Origin: origin,
-            Path: path4,
+            Path: path6,
             "Status code": statusCode,
             Persistent: persist ? PERSISTENT : NOT_PERSISTENT,
             Invocations: timesInvoked,
@@ -24146,9 +24146,9 @@ var require_util6 = __commonJS({
         }
       }
     }
-    function validateCookiePath(path4) {
-      for (let i = 0; i < path4.length; ++i) {
-        const code = path4.charCodeAt(i);
+    function validateCookiePath(path6) {
+      for (let i = 0; i < path6.length; ++i) {
+        const code = path6.charCodeAt(i);
         if (code < 32 || // exclude CTLs (0-31)
         code > 126 || // exclude DEL and non-ascii
         code === 59) {
@@ -27068,11 +27068,11 @@ var require_undici = __commonJS({
           if (typeof opts.path !== "string") {
             throw new InvalidArgumentError("invalid opts.path");
           }
-          let path4 = opts.path;
+          let path6 = opts.path;
           if (!opts.path.startsWith("/")) {
-            path4 = `/${path4}`;
+            path6 = `/${path6}`;
           }
-          url = new URL(util.parseOrigin(url).origin + path4);
+          url = new URL(util.parseOrigin(url).origin + path6);
         } else {
           if (!opts) {
             opts = typeof url === "object" ? url : {};
@@ -27908,13 +27908,13 @@ var require_tree2 = __commonJS({
       mime: leaf.info.mime,
       extension: leaf.info.extension
     });
-    var isLeafNode = (tree, path4) => tree && path4.length === 0;
+    var isLeafNode = (tree, path6) => tree && path6.length === 0;
     var merge = (node, tree) => {
       if (node.bytes.length === 0)
         return tree;
-      const [currentByte, ...path4] = node.bytes;
+      const [currentByte, ...path6] = node.bytes;
       const currentTree = tree.bytes[currentByte];
-      if (isLeafNode(currentTree, path4)) {
+      if (isLeafNode(currentTree, path6)) {
         const matchingNode = tree.bytes[currentByte];
         tree.bytes[currentByte] = {
           ...matchingNode,
@@ -27926,9 +27926,9 @@ var require_tree2 = __commonJS({
         return tree;
       }
       if (tree.bytes[currentByte]) {
-        tree.bytes[currentByte] = exports.merge(exports.createNode(node.typename, path4, node.info), tree.bytes[currentByte]);
+        tree.bytes[currentByte] = exports.merge(exports.createNode(node.typename, path6, node.info), tree.bytes[currentByte]);
       } else {
-        tree.bytes[currentByte] = exports.createComplexNode(node.typename, path4, node.info);
+        tree.bytes[currentByte] = exports.createComplexNode(node.typename, path6, node.info);
       }
       return tree;
     };
@@ -27942,7 +27942,7 @@ var require_tree2 = __commonJS({
         bytes: {},
         matches: void 0
       };
-      const [currentKey, ...path4] = bytes;
+      const [currentKey, ...path6] = bytes;
       if (bytes.length === 0) {
         return {
           matches: [
@@ -27954,7 +27954,7 @@ var require_tree2 = __commonJS({
           bytes: {}
         };
       }
-      obj.bytes[currentKey] = exports.createComplexNode(typename, path4, info);
+      obj.bytes[currentKey] = exports.createComplexNode(typename, path6, info);
       return obj;
     };
     exports.createComplexNode = createComplexNode;
@@ -31367,26 +31367,297 @@ var require_dist6 = __commonJS({
 var import_discord_rpc = __toESM(require_dist6(), 1);
 
 // src/state.ts
-import path3 from "node:path";
+import path5 from "node:path";
 
 // src/types.ts
 var DEFAULT_CONFIG = {
   clientId: "1568484776703299726",
   privacyMode: false,
+  privacyProfile: "balanced",
   idleTimeoutSeconds: 300,
-  showRepoButton: true
+  showRepoButton: true,
+  techStackIcons: "auto",
+  techStackIconSlot: "small",
+  showBranchUrl: true,
+  notifyMinSeconds: 180
 };
-function resolveConfig(customConfig, env = process.env) {
+function parseTechStackIcons(raw) {
+  if (typeof raw === "boolean") {
+    return raw;
+  }
+  if (typeof raw !== "string") {
+    return void 0;
+  }
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === "auto") {
+    return "auto";
+  }
+  if (normalized === "true" || normalized === "1") {
+    return true;
+  }
+  if (normalized === "false" || normalized === "0") {
+    return false;
+  }
+  return void 0;
+}
+function parseTechStackIconSlot(raw) {
+  if (typeof raw !== "string") {
+    return void 0;
+  }
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === "small" || normalized === "large") {
+    return normalized;
+  }
+  return void 0;
+}
+function parsePrivacyProfile(raw) {
+  if (!raw || typeof raw !== "string") {
+    return void 0;
+  }
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === "stealth" || normalized === "balanced" || normalized === "showcase") {
+    return normalized;
+  }
+  return void 0;
+}
+function resolveEffectivePrivacyProfile(config) {
+  if (config.privacyMode === true) {
+    return "stealth";
+  }
+  return parsePrivacyProfile(config.privacyProfile) ?? DEFAULT_CONFIG.privacyProfile;
+}
+var DEFAULT_SUBAGENT_TTL_MS = 6e5;
+function decodeInitialPayload(raw) {
+  if (!raw || typeof raw !== "string") {
+    return null;
+  }
+  try {
+    const decoded = Buffer.from(raw, "base64").toString("utf-8");
+    const parsed = JSON.parse(decoded);
+    if (parsed && typeof parsed === "object" && typeof parsed.event === "string") {
+      return parsed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+// src/config.ts
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+var DEFAULT_WATCHDOG_TIMEOUT_MS = 18e5;
+function getGlobalConfigPath(homedir = os.homedir()) {
+  return path.join(homedir, ".gemini", "antigravity-discord-rpc.json");
+}
+function getWorkspaceConfigPath(cwd) {
+  return path.join(path.resolve(cwd), ".agents", "discord-rpc.json");
+}
+function normalizePrivacyLayer(target, rawProfile, rawPrivacyMode) {
+  const profile = typeof rawProfile === "string" ? parsePrivacyProfile(rawProfile) : void 0;
+  if (profile) {
+    target.privacyProfile = profile;
+    target.privacyMode = profile === "stealth";
+    return;
+  }
+  if (typeof rawPrivacyMode === "boolean") {
+    target.privacyMode = rawPrivacyMode;
+    target.privacyProfile = rawPrivacyMode ? "stealth" : "balanced";
+  }
+}
+function parseOptionalBoolean(raw, allowString = true) {
+  if (typeof raw === "boolean") {
+    return raw;
+  }
+  if (!allowString || typeof raw !== "string") {
+    return void 0;
+  }
+  const trimmed = raw.trim().toLowerCase();
+  if (trimmed === "true" || trimmed === "1") {
+    return true;
+  }
+  if (trimmed === "false" || trimmed === "0") {
+    return false;
+  }
+  return void 0;
+}
+function parseOptionalNonEmptyString(raw) {
+  if (typeof raw !== "string") {
+    return void 0;
+  }
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : void 0;
+}
+function parseOptionalPositiveInt(raw) {
+  const trimmed = raw?.trim();
+  if (trimmed && /^\d+$/.test(trimmed)) {
+    const parsed = Number.parseInt(trimmed, 10);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return parsed;
+    }
+  }
+  return void 0;
+}
+function assignCommonPluginOverrides(target, raw, allowStringBooleans) {
+  const clientId = parseOptionalNonEmptyString(raw.clientId);
+  if (clientId !== void 0) {
+    target.clientId = clientId;
+  }
+  normalizePrivacyLayer(
+    target,
+    raw.privacyProfile,
+    parseOptionalBoolean(raw.privacyMode, allowStringBooleans)
+  );
+  const showRepoButton = parseOptionalBoolean(raw.showRepoButton, allowStringBooleans);
+  if (showRepoButton !== void 0) {
+    target.showRepoButton = showRepoButton;
+  }
+  const techStackIcons = parseTechStackIcons(raw.techStackIcons);
+  if (techStackIcons !== void 0) {
+    target.techStackIcons = techStackIcons;
+  }
+  const techStackIconSlot = parseTechStackIconSlot(raw.techStackIconSlot);
+  if (techStackIconSlot !== void 0) {
+    target.techStackIconSlot = techStackIconSlot;
+  }
+  const showBranchUrl = parseOptionalBoolean(raw.showBranchUrl, allowStringBooleans);
+  if (showBranchUrl !== void 0) {
+    target.showBranchUrl = showBranchUrl;
+  }
+  const customButtonLabel = parseOptionalNonEmptyString(raw.customButtonLabel);
+  if (customButtonLabel !== void 0) {
+    target.customButtonLabel = customButtonLabel;
+  }
+  const customButtonUrl = parseOptionalNonEmptyString(raw.customButtonUrl);
+  if (customButtonUrl !== void 0) {
+    target.customButtonUrl = customButtonUrl;
+  }
+  const webhookUrl = parseOptionalNonEmptyString(raw.webhookUrl);
+  if (webhookUrl !== void 0) {
+    target.webhookUrl = webhookUrl;
+  }
+}
+function loadConfigFile(filePath) {
+  try {
+    const raw = fs.readFileSync(filePath, "utf-8").replace(/^\uFEFF/, "");
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return {};
+    }
+    const data = parsed;
+    const overrides = {};
+    assignCommonPluginOverrides(overrides, data, false);
+    if (typeof data.idleTimeoutSeconds === "number" && Number.isFinite(data.idleTimeoutSeconds) && data.idleTimeoutSeconds > 0) {
+      overrides.idleTimeoutSeconds = data.idleTimeoutSeconds;
+    }
+    if (typeof data.watchdogTimeoutSeconds === "number" && Number.isInteger(data.watchdogTimeoutSeconds) && data.watchdogTimeoutSeconds > 0) {
+      overrides.watchdogTimeoutSeconds = data.watchdogTimeoutSeconds;
+    }
+    if (typeof data.subagentTtlSeconds === "number" && Number.isInteger(data.subagentTtlSeconds) && data.subagentTtlSeconds > 0) {
+      overrides.subagentTtlSeconds = data.subagentTtlSeconds;
+    }
+    if (typeof data.notifyMinSeconds === "number" && Number.isInteger(data.notifyMinSeconds) && data.notifyMinSeconds > 0) {
+      overrides.notifyMinSeconds = data.notifyMinSeconds;
+    }
+    return overrides;
+  } catch {
+    return {};
+  }
+}
+function parseConfigOverridesFromEnv(env = process.env) {
+  const overrides = {};
+  assignCommonPluginOverrides(
+    overrides,
+    {
+      clientId: env.AGY_DISCORD_CLIENT_ID,
+      privacyProfile: env.AGY_DISCORD_PRIVACY_PROFILE,
+      privacyMode: env.AGY_DISCORD_PRIVACY_MODE,
+      showRepoButton: env.AGY_DISCORD_SHOW_REPO_BUTTON,
+      techStackIcons: env.AGY_DISCORD_TECH_STACK_ICONS,
+      techStackIconSlot: env.AGY_DISCORD_TECH_STACK_ICON_SLOT,
+      showBranchUrl: env.AGY_DISCORD_SHOW_BRANCH_URL,
+      customButtonLabel: env.AGY_DISCORD_CUSTOM_BUTTON_LABEL,
+      customButtonUrl: env.AGY_DISCORD_CUSTOM_BUTTON_URL,
+      webhookUrl: env.AGY_DISCORD_WEBHOOK_URL
+    },
+    true
+  );
+  const idleTimeoutSeconds = parseOptionalPositiveInt(env.AGY_DISCORD_IDLE_TIMEOUT);
+  if (idleTimeoutSeconds !== void 0) {
+    overrides.idleTimeoutSeconds = idleTimeoutSeconds;
+  }
+  const watchdogTimeoutSeconds = parseOptionalPositiveInt(env.AGY_DISCORD_WATCHDOG_TIMEOUT);
+  if (watchdogTimeoutSeconds !== void 0) {
+    overrides.watchdogTimeoutSeconds = watchdogTimeoutSeconds;
+  }
+  const subagentTtlSeconds = parseOptionalPositiveInt(env.AGY_DISCORD_SUBAGENT_TTL);
+  if (subagentTtlSeconds !== void 0) {
+    overrides.subagentTtlSeconds = subagentTtlSeconds;
+  }
+  const notifyMinSeconds = parseOptionalPositiveInt(env.AGY_DISCORD_NOTIFY_MIN_SECONDS);
+  if (notifyMinSeconds !== void 0) {
+    overrides.notifyMinSeconds = notifyMinSeconds;
+  }
+  return overrides;
+}
+var WORKSPACE_OVERRIDE_KEYS = [
+  "privacyProfile",
+  "privacyMode",
+  "idleTimeoutSeconds",
+  "showRepoButton",
+  "techStackIcons",
+  "techStackIconSlot",
+  "showBranchUrl",
+  "customButtonLabel",
+  "customButtonUrl",
+  "notifyMinSeconds"
+];
+function toWorkspaceOverrides(overrides) {
+  const result = {};
+  for (const key of WORKSPACE_OVERRIDE_KEYS) {
+    const value = overrides[key];
+    if (value !== void 0) {
+      result[key] = value;
+    }
+  }
+  return result;
+}
+function toPluginOverrides(overrides) {
+  const result = toWorkspaceOverrides(overrides);
+  if (overrides.clientId !== void 0) {
+    result.clientId = overrides.clientId;
+  }
+  if (overrides.webhookUrl !== void 0) {
+    result.webhookUrl = overrides.webhookUrl;
+  }
+  return result;
+}
+function loadDaemonConfig(options = {}) {
+  const env = options.env ?? process.env;
+  const globalPath = options.globalConfigPath ?? getGlobalConfigPath();
+  const globalRaw = loadConfigFile(globalPath);
+  const envRaw = parseConfigOverridesFromEnv(env);
+  const globalConfig = toPluginOverrides(globalRaw);
+  const envOverrides = toPluginOverrides(envRaw);
+  const config = {
+    ...DEFAULT_CONFIG,
+    ...globalConfig,
+    ...envOverrides
+  };
+  const watchdogSeconds = envRaw.watchdogTimeoutSeconds ?? globalRaw.watchdogTimeoutSeconds;
+  const subagentTtlSeconds = envRaw.subagentTtlSeconds ?? globalRaw.subagentTtlSeconds;
   return {
-    clientId: env.AGY_DISCORD_CLIENT_ID || customConfig?.clientId || DEFAULT_CONFIG.clientId,
-    privacyMode: env.AGY_DISCORD_PRIVACY_MODE !== void 0 ? env.AGY_DISCORD_PRIVACY_MODE === "true" || env.AGY_DISCORD_PRIVACY_MODE === "1" : customConfig?.privacyMode ?? DEFAULT_CONFIG.privacyMode,
-    idleTimeoutSeconds: env.AGY_DISCORD_IDLE_TIMEOUT && !Number.isNaN(Number(env.AGY_DISCORD_IDLE_TIMEOUT)) ? Number(env.AGY_DISCORD_IDLE_TIMEOUT) : customConfig?.idleTimeoutSeconds ?? DEFAULT_CONFIG.idleTimeoutSeconds,
-    showRepoButton: env.AGY_DISCORD_SHOW_REPO_BUTTON !== void 0 ? env.AGY_DISCORD_SHOW_REPO_BUTTON === "true" || env.AGY_DISCORD_SHOW_REPO_BUTTON === "1" : customConfig?.showRepoButton ?? DEFAULT_CONFIG.showRepoButton
+    config,
+    globalConfig,
+    envOverrides,
+    watchdogMs: watchdogSeconds !== void 0 ? watchdogSeconds * 1e3 : DEFAULT_WATCHDOG_TIMEOUT_MS,
+    subagentTtlMs: subagentTtlSeconds !== void 0 ? subagentTtlSeconds * 1e3 : DEFAULT_SUBAGENT_TTL_MS
   };
 }
 
 // src/sanitizer.ts
-import path from "node:path";
+import path2 from "node:path";
 function sanitizeGitUrl(rawUrl) {
   if (!rawUrl || typeof rawUrl !== "string") {
     return void 0;
@@ -31439,7 +31710,7 @@ function sanitizeCommand(command, privacyMode = false) {
     } else {
       firstToken = trimmed.split(/\s+/)[0];
     }
-    const base = path.basename(firstToken.replace(/\\/g, "/"));
+    const base = path2.basename(firstToken.replace(/\\/g, "/"));
     return base.replace(/\.(exe|cmd|bat)$/i, "") || firstToken;
   }
   let sanitized = command;
@@ -31457,29 +31728,84 @@ function sanitizeCommand(command, privacyMode = false) {
   sanitized = sanitized.replace(/\bglpat-[A-Za-z0-9_-]{20,}\b/g, "***");
   return sanitized;
 }
-function mapToolToAction(toolName, args, privacyMode = false) {
+var SENSITIVE_DOTFILES = /* @__PURE__ */ new Set([
+  ".npmrc",
+  ".pypirc",
+  ".netrc",
+  ".htpasswd",
+  ".pgpass"
+]);
+function isSensitiveFilename(filePath) {
+  if (!filePath || typeof filePath !== "string") {
+    return false;
+  }
+  const trimmed = filePath.trim();
+  if (!trimmed) {
+    return false;
+  }
+  const base = path2.basename(trimmed.replace(/\\/g, "/")).toLowerCase();
+  if (!base) {
+    return false;
+  }
+  if (/^\.env(\.|$)/i.test(base)) {
+    return true;
+  }
+  if (/\.(pem|key|p12|pfx|jks|keystore|ppk)$/i.test(base)) {
+    return true;
+  }
+  if (/^id_(rsa|ed25519|ecdsa|dsa)(?:\.(?!pub$).*)?$/i.test(base)) {
+    return true;
+  }
+  if (SENSITIVE_DOTFILES.has(base)) {
+    return true;
+  }
+  if (base.includes("secret") || base.includes("credential")) {
+    return true;
+  }
+  if (/^service[-_]?account.*\.json$/i.test(base)) {
+    return true;
+  }
+  return false;
+}
+function mapToolToAction(toolName, args, privacy = false) {
   if (!toolName) {
     return "Executing tool";
   }
-  const getFilePath = () => {
+  const mode = privacy === true ? "stealth" : privacy === false ? "showcase" : privacy;
+  const getRawFilePath = () => {
     const raw = args?.Path ?? args?.path ?? args?.filePath ?? args?.file_path;
     if (typeof raw === "string" && raw.trim().length > 0) {
-      return path.basename(raw.trim().replace(/\\/g, "/"));
+      return raw.trim();
     }
     return void 0;
   };
+  const getDisplayFilename = () => {
+    const raw = getRawFilePath();
+    if (!raw) {
+      return { sensitive: false };
+    }
+    if (isSensitiveFilename(raw)) {
+      return { sensitive: true };
+    }
+    return {
+      filename: path2.basename(raw.replace(/\\/g, "/")),
+      sensitive: false
+    };
+  };
   switch (toolName) {
     case "read_file": {
-      const file = getFilePath();
-      return file ? `Reading ${file}` : "Reading file";
+      const { filename, sensitive } = getDisplayFilename();
+      if (sensitive) return "Reading sensitive file";
+      return filename ? `Reading ${filename}` : "Reading file";
     }
     case "write_file":
     case "edit_file": {
-      const file = getFilePath();
-      return file ? `Editing ${file}` : "Editing file";
+      const { filename, sensitive } = getDisplayFilename();
+      if (sensitive) return "Editing sensitive file";
+      return filename ? `Editing ${filename}` : "Editing file";
     }
     case "run_command": {
-      if (privacyMode) {
+      if (mode === "stealth" || mode === "balanced") {
         if (args?.CommandLine && typeof args.CommandLine === "string" && args.CommandLine.trim().length > 0) {
           const cmd = sanitizeCommand(args.CommandLine, true);
           return cmd ? `Running: ${cmd}` : "Running command";
@@ -31487,7 +31813,8 @@ function mapToolToAction(toolName, args, privacyMode = false) {
         return "Running command";
       }
       if (args?.toolSummary && typeof args.toolSummary === "string" && args.toolSummary.trim().length > 0) {
-        return `Running: ${args.toolSummary.trim()}`;
+        const summary = sanitizeCommand(args.toolSummary.trim(), false);
+        return `Running: ${summary}`;
       }
       if (args?.CommandLine && typeof args.CommandLine === "string" && args.CommandLine.trim().length > 0) {
         const cmd = sanitizeCommand(args.CommandLine, false);
@@ -31517,11 +31844,48 @@ function mapToolToAction(toolName, args, privacyMode = false) {
       return `Executing ${toolName}`;
   }
 }
+function truncateRpcText(value, maxLength) {
+  if (!value || typeof value !== "string") {
+    return void 0;
+  }
+  if (typeof maxLength !== "number" || Number.isNaN(maxLength) || maxLength < 2) {
+    return void 0;
+  }
+  const trimmed = value.trim();
+  const chars = Array.from(trimmed);
+  if (chars.length < 2) {
+    return void 0;
+  }
+  if (chars.length <= maxLength) {
+    return trimmed;
+  }
+  if (maxLength < 3) {
+    return chars.slice(0, maxLength).join("");
+  }
+  return chars.slice(0, maxLength - 3).join("") + "...";
+}
+function validateRpcButtonUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== "string") {
+    return void 0;
+  }
+  if (rawUrl.length > 512) {
+    return void 0;
+  }
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return void 0;
+    }
+    return rawUrl;
+  } catch {
+    return void 0;
+  }
+}
 
 // src/git.ts
 import { execFile } from "node:child_process";
-import path2 from "node:path";
-var DEFAULT_GIT_TIMEOUT_MS = 500;
+import path3 from "node:path";
+var DEFAULT_GIT_TIMEOUT_MS = 2e3;
 function execGit(args, cwd, timeoutMs = DEFAULT_GIT_TIMEOUT_MS) {
   return new Promise((resolve) => {
     try {
@@ -31566,14 +31930,18 @@ async function getGitInfo(dirPath) {
     return {};
   }
   try {
-    const [branchRaw, remoteRaw, topLevelRaw] = await Promise.all([
+    const [branchRaw, remoteRaw, topLevelRaw, upstreamRaw] = await Promise.all([
       execGit(["rev-parse", "--abbrev-ref", "HEAD"], dirPath),
       execGit(["config", "--get", "remote.origin.url"], dirPath),
-      execGit(["rev-parse", "--show-toplevel"], dirPath)
+      execGit(["rev-parse", "--show-toplevel"], dirPath),
+      execGit(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], dirPath)
     ]);
     const info = {};
     if (branchRaw && branchRaw !== "HEAD") {
       info.branch = branchRaw;
+    }
+    if (branchRaw || remoteRaw || topLevelRaw || upstreamRaw) {
+      info.hasUpstream = Boolean(upstreamRaw);
     }
     if (remoteRaw) {
       const sanitized = sanitizeGitUrl(remoteRaw);
@@ -31589,7 +31957,7 @@ async function getGitInfo(dirPath) {
     }
     if (!info.repoName && topLevelRaw) {
       const normalized = topLevelRaw.replace(/\\/g, "/");
-      const base = path2.basename(normalized);
+      const base = path3.basename(normalized);
       if (base) {
         info.repoName = base;
       }
@@ -31599,128 +31967,501 @@ async function getGitInfo(dirPath) {
     return {};
   }
 }
-
-// src/state.ts
-var PresenceStateMachine = class {
-  config;
-  sessions = /* @__PURE__ */ new Map();
-  startTimestamp;
-  cwd;
-  gitInfo;
-  lastGitCwd;
-  lastGitFetchTime = 0;
-  largeImageKey = "antigravity";
-  largeImageText = "Antigravity";
-  constructor(config = DEFAULT_CONFIG) {
-    this.config = config;
+var BRANCH_PATH_PREFIXES = [
+  ["github", "/tree/"],
+  ["gitlab", "/-/tree/"],
+  ["bitbucket", "/src/"]
+];
+function buildBranchUrl(remoteUrl, branch, hasUpstream) {
+  if (!remoteUrl || !branch || !hasUpstream) {
+    return void 0;
   }
-  /**
-   * Determines the overall presence status across all tracked sessions based on precedence:
-   * EXECUTING_TOOL > THINKING > WAITING_REVIEW > IDLE > STOPPED
-   * Stale sessions (>2 minutes inactive without updates) in THINKING/EXECUTING_TOOL
-   * are demoted to WAITING_REVIEW so they do not block state progression.
-   */
-  getCurrentStatus(now = Date.now()) {
-    let hasExecutingTool = false;
-    let hasThinking = false;
-    let hasWaitingReview = false;
-    let hasIdle = false;
-    const STALE_THRESHOLD_MS = 3e4;
-    for (const session of this.sessions.values()) {
-      if ((session.status === "EXECUTING_TOOL" /* EXECUTING_TOOL */ || session.status === "THINKING" /* THINKING */) && now - session.updatedAt > STALE_THRESHOLD_MS) {
-        session.status = "WAITING_REVIEW" /* WAITING_REVIEW */;
-        session.toolName = void 0;
-        session.toolArgs = void 0;
-      }
-      switch (session.status) {
-        case "EXECUTING_TOOL" /* EXECUTING_TOOL */:
-          hasExecutingTool = true;
-          break;
-        case "THINKING" /* THINKING */:
-          hasThinking = true;
-          break;
-        case "WAITING_REVIEW" /* WAITING_REVIEW */:
-          hasWaitingReview = true;
-          break;
-        case "IDLE" /* IDLE */:
-          hasIdle = true;
-          break;
+  let parsed;
+  try {
+    parsed = new URL(remoteUrl);
+  } catch {
+    return void 0;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return void 0;
+  }
+  const encodedBranch = branch.split("/").filter((segment) => segment.length > 0).map((segment) => encodeURIComponent(segment)).join("/");
+  if (!encodedBranch) {
+    return void 0;
+  }
+  const host = parsed.hostname.toLowerCase();
+  const matched = BRANCH_PATH_PREFIXES.find(([keyword]) => host.includes(keyword));
+  if (!matched) {
+    return void 0;
+  }
+  const cleanPath = parsed.pathname.replace(/\/+$/, "");
+  const candidate = `${parsed.origin}${cleanPath}${matched[1]}${encodedBranch}`;
+  return validateRpcButtonUrl(candidate);
+}
+
+// src/techstack.ts
+import fs2 from "node:fs";
+import path4 from "node:path";
+var TECH_STACK_DEFINITIONS = [
+  { assetKey: "typescript", label: "TypeScript", extensions: [".ts", ".tsx", ".mts", ".cts"] },
+  { assetKey: "javascript", label: "JavaScript", extensions: [".js", ".jsx", ".mjs", ".cjs"] },
+  { assetKey: "python", label: "Python", extensions: [".py", ".pyw", ".pyi"] },
+  { assetKey: "rust", label: "Rust", extensions: [".rs"] },
+  { assetKey: "go", label: "Go", extensions: [".go"] },
+  { assetKey: "java", label: "Java", extensions: [".java"] },
+  { assetKey: "kotlin", label: "Kotlin", extensions: [".kt", ".kts"] },
+  { assetKey: "dart", label: "Dart", extensions: [".dart"] },
+  { assetKey: "csharp", label: "C#", extensions: [".cs"] },
+  { assetKey: "cpp", label: "C++", extensions: [".cpp", ".cc", ".cxx", ".hpp", ".hh", ".hxx"] },
+  // Use 2+ char assetKey & label so Discord RPC min-length checks never discard C files
+  { assetKey: "c_lang", label: "C Language", extensions: [".c", ".h"] },
+  { assetKey: "ruby", label: "Ruby", extensions: [".rb", ".rake"] },
+  { assetKey: "php", label: "PHP", extensions: [".php"] },
+  { assetKey: "swift", label: "Swift", extensions: [".swift"] },
+  { assetKey: "html", label: "HTML", extensions: [".html", ".htm"] },
+  { assetKey: "css", label: "CSS", extensions: [".css", ".scss", ".sass", ".less"] },
+  { assetKey: "vue", label: "Vue", extensions: [".vue"] },
+  { assetKey: "svelte", label: "Svelte", extensions: [".svelte"] },
+  { assetKey: "json", label: "JSON", extensions: [".json", ".jsonc", ".json5"] },
+  { assetKey: "yaml", label: "YAML", extensions: [".yml", ".yaml"] },
+  { assetKey: "markdown", label: "Markdown", extensions: [".md", ".mdx"] },
+  { assetKey: "shell", label: "Shell", extensions: [".sh", ".bash", ".zsh", ".ps1", ".psm1", ".bat", ".cmd"] },
+  { assetKey: "sql", label: "SQL", extensions: [".sql"] },
+  {
+    assetKey: "docker",
+    label: "Docker",
+    extensions: [".dockerfile"],
+    basenames: ["dockerfile", ".dockerfile", "docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml"],
+    basenamePrefixes: ["dockerfile."]
+  }
+];
+var TECH_STACK_ASSETS = TECH_STACK_DEFINITIONS.map(
+  ({ assetKey, label }) => ({ assetKey, label })
+);
+var STACK_BY_KEY = /* @__PURE__ */ new Map();
+var EXTENSION_MAP = /* @__PURE__ */ new Map();
+var BASENAME_MAP = /* @__PURE__ */ new Map();
+var BASENAME_PREFIX_RULES = [];
+for (let i = 0; i < TECH_STACK_DEFINITIONS.length; i += 1) {
+  const def = TECH_STACK_DEFINITIONS[i];
+  const info = TECH_STACK_ASSETS[i];
+  STACK_BY_KEY.set(def.assetKey, info);
+  for (const ext of def.extensions ?? []) {
+    EXTENSION_MAP.set(ext, info);
+  }
+  for (const base of def.basenames ?? []) {
+    BASENAME_MAP.set(base, info);
+  }
+  for (const prefix of def.basenamePrefixes ?? []) {
+    BASENAME_PREFIX_RULES.push({ prefix, info });
+  }
+}
+var WORKSPACE_MANIFESTS = [
+  ["Cargo.toml", "rust"],
+  ["go.mod", "go"],
+  ["pyproject.toml", "python"],
+  ["requirements.txt", "python"],
+  ["Pipfile", "python"],
+  ["setup.py", "python"],
+  ["pubspec.yaml", "dart"],
+  ["build.gradle.kts", "kotlin"],
+  ["pom.xml", "java"],
+  ["build.gradle", "java"],
+  ["Package.swift", "swift"],
+  ["Gemfile", "ruby"],
+  ["composer.json", "php"],
+  ["CMakeLists.txt", "cpp"],
+  ["tsconfig.json", "typescript"],
+  ["package.json", "javascript"],
+  ["Dockerfile", "docker"],
+  ["docker-compose.yml", "docker"],
+  ["docker-compose.yaml", "docker"]
+];
+var TOOL_FILE_PATH_KEYS = ["Path", "path", "filePath", "file_path"];
+function extractToolFilePath(args) {
+  if (!args || typeof args !== "object") {
+    return void 0;
+  }
+  for (const key of TOOL_FILE_PATH_KEYS) {
+    const raw = args[key];
+    if (typeof raw === "string") {
+      const trimmed = raw.trim();
+      if (trimmed.length > 0) {
+        return trimmed;
       }
     }
-    if (hasExecutingTool) return "EXECUTING_TOOL" /* EXECUTING_TOOL */;
-    if (hasThinking) return "THINKING" /* THINKING */;
-    if (hasWaitingReview) return "WAITING_REVIEW" /* WAITING_REVIEW */;
-    if (hasIdle) return "IDLE" /* IDLE */;
-    return "STOPPED" /* STOPPED */;
+  }
+  return void 0;
+}
+function detectTechStackFromFilePath(filePath) {
+  if (!filePath || typeof filePath !== "string") {
+    return void 0;
+  }
+  const trimmed = filePath.trim();
+  if (!trimmed || isSensitiveFilename(trimmed)) {
+    return void 0;
+  }
+  const base = path4.posix.basename(trimmed.replace(/\\/g, "/")).toLowerCase();
+  if (!base) {
+    return void 0;
+  }
+  const exactMatch = BASENAME_MAP.get(base);
+  if (exactMatch) {
+    return exactMatch;
+  }
+  for (const rule of BASENAME_PREFIX_RULES) {
+    if (base.startsWith(rule.prefix)) {
+      return rule.info;
+    }
+  }
+  const ext = path4.posix.extname(base);
+  if (!ext) {
+    return void 0;
+  }
+  return EXTENSION_MAP.get(ext);
+}
+function detectWorkspaceTechStack(cwd) {
+  if (!cwd || typeof cwd !== "string") {
+    return void 0;
+  }
+  const trimmed = cwd.trim();
+  if (!trimmed) {
+    return void 0;
+  }
+  try {
+    for (const [manifest, assetKey] of WORKSPACE_MANIFESTS) {
+      if (fs2.existsSync(path4.join(trimmed, manifest))) {
+        return STACK_BY_KEY.get(assetKey);
+      }
+    }
+  } catch {
+    return void 0;
+  }
+  return void 0;
+}
+function shouldUseTechStackIcons(config, profile) {
+  if (profile === "stealth") {
+    return false;
+  }
+  const setting = config.techStackIcons ?? DEFAULT_CONFIG.techStackIcons ?? "auto";
+  if (typeof setting === "boolean") {
+    return setting;
+  }
+  return config.clientId === DEFAULT_CONFIG.clientId;
+}
+
+// src/state.ts
+var DEFAULT_WORKSPACE_KEY = "__default__";
+function normalizeWorkspaceKey(cwd) {
+  const resolved = path5.resolve(cwd);
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+var STATUS_PRIORITY = {
+  ["EXECUTING_TOOL" /* EXECUTING_TOOL */]: 4,
+  ["THINKING" /* THINKING */]: 3,
+  ["WAITING_REVIEW" /* WAITING_REVIEW */]: 2,
+  ["IDLE" /* IDLE */]: 1,
+  ["STOPPED" /* STOPPED */]: 0
+};
+var PresenceStateMachine = class {
+  config;
+  baseConfig;
+  envOverrides;
+  enableWorkspaceConfig;
+  configCacheTtlMs;
+  techStackCacheTtlMs;
+  subagentTtlMs;
+  now;
+  onTurnCompleted;
+  sessions = /* @__PURE__ */ new Map();
+  workspaces = /* @__PURE__ */ new Map();
+  largeImageKey = "antigravity";
+  largeImageText = "Antigravity";
+  constructor(config = DEFAULT_CONFIG, options = {}) {
+    this.baseConfig = options.globalConfig ? { ...DEFAULT_CONFIG, clientId: config.clientId, ...options.globalConfig } : config;
+    this.envOverrides = options.env ? toPluginOverrides(parseConfigOverridesFromEnv(options.env)) : {};
+    this.config = options.globalConfig || options.env ? { ...this.baseConfig, ...this.envOverrides } : config;
+    this.enableWorkspaceConfig = options.enableWorkspaceConfig ?? true;
+    this.configCacheTtlMs = options.configCacheTtlMs ?? 5e3;
+    this.techStackCacheTtlMs = options.techStackCacheTtlMs ?? 3e4;
+    this.subagentTtlMs = options.subagentTtlMs ?? DEFAULT_SUBAGENT_TTL_MS;
+    this.now = options.now ?? (() => Date.now());
+    this.onTurnCompleted = options.onTurnCompleted;
+  }
+  getWorkspaceStatus(workspaceKey) {
+    let bestStatus = "STOPPED" /* STOPPED */;
+    let bestPriority = STATUS_PRIORITY["STOPPED" /* STOPPED */];
+    for (const session of this.sessions.values()) {
+      if (session.workspaceKey !== workspaceKey) continue;
+      const priority = STATUS_PRIORITY[session.status];
+      if (priority > bestPriority) {
+        bestPriority = priority;
+        bestStatus = session.status;
+      }
+    }
+    return bestStatus;
+  }
+  hasActiveNonSubagentSession(workspaceKey) {
+    for (const session of this.sessions.values()) {
+      if (session.workspaceKey === workspaceKey && !session.isSubagent && session.status !== "STOPPED" /* STOPPED */) {
+        return true;
+      }
+    }
+    return false;
   }
   /**
-   * Returns the count of currently active subagents (actively thinking or running tools).
+   * Selects the active workspace with highest status precedence,
+   * tie-broken by most recent workspace update timestamp.
+   * Skips DEFAULT_WORKSPACE_KEY when a non-default workspace is active and
+   * DEFAULT_WORKSPACE_KEY has no active primary (non-subagent) session.
    */
-  getActiveSubagentsCount(now = Date.now()) {
-    let count = 0;
-    const STALE_THRESHOLD_MS = 12e4;
+  getWinningWorkspace() {
+    let hasActiveNonDefault = false;
+    for (const workspace of this.workspaces.values()) {
+      if (workspace.key !== DEFAULT_WORKSPACE_KEY && this.getWorkspaceStatus(workspace.key) !== "STOPPED" /* STOPPED */) {
+        hasActiveNonDefault = true;
+        break;
+      }
+    }
+    const skipDefaultWorkspace = hasActiveNonDefault && !this.hasActiveNonSubagentSession(DEFAULT_WORKSPACE_KEY);
+    let bestWorkspace = null;
+    let bestStatus = "STOPPED" /* STOPPED */;
+    let bestPriority = STATUS_PRIORITY["STOPPED" /* STOPPED */];
+    let bestUpdatedAt = -1;
+    for (const workspace of this.workspaces.values()) {
+      if (workspace.key === DEFAULT_WORKSPACE_KEY && skipDefaultWorkspace) continue;
+      const status = this.getWorkspaceStatus(workspace.key);
+      if (status === "STOPPED" /* STOPPED */) continue;
+      const priority = STATUS_PRIORITY[status];
+      if (priority > bestPriority || priority === bestPriority && workspace.updatedAt >= bestUpdatedAt) {
+        bestWorkspace = workspace;
+        bestStatus = status;
+        bestPriority = priority;
+        bestUpdatedAt = workspace.updatedAt;
+      }
+    }
+    if (!bestWorkspace) {
+      return null;
+    }
+    return { workspace: bestWorkspace, status: bestStatus };
+  }
+  /**
+   * Prunes orphaned subagent sessions whose last activity exceeded subagentTtlMs.
+   * Resets workspace timer/peak metrics if pruning leaves a workspace STOPPED.
+   */
+  pruneStaleSubagents(now = this.now()) {
+    let prunedCount = 0;
+    const affectedWorkspaces = /* @__PURE__ */ new Set();
+    for (const [id, session] of this.sessions.entries()) {
+      if (session.isSubagent && now - session.updatedAt >= this.subagentTtlMs) {
+        this.sessions.delete(id);
+        affectedWorkspaces.add(session.workspaceKey);
+        prunedCount++;
+      }
+    }
+    for (const workspaceKey of affectedWorkspaces) {
+      const ws = this.workspaces.get(workspaceKey);
+      if (ws) {
+        this.syncWorkspaceLifecycle(ws, now);
+      }
+    }
+    return prunedCount;
+  }
+  resetTurnMetrics(ws) {
+    ws.turnStartedAt = void 0;
+    ws.turnToolCount = 0;
+    ws.turnPeakAgents = 0;
+  }
+  ensureTurnStarted(ws, now) {
+    if (ws.turnStartedAt === void 0) {
+      ws.turnStartedAt = now;
+      ws.turnToolCount = 0;
+      ws.turnPeakAgents = 0;
+    }
+  }
+  syncWorkspaceLifecycle(ws, now = this.now()) {
+    const wsStatus = this.getWorkspaceStatus(ws.key);
+    if (wsStatus === "STOPPED" /* STOPPED */) {
+      ws.startTimestamp = void 0;
+      ws.peakActiveAgents = 0;
+      this.resetTurnMetrics(ws);
+      return;
+    }
+    if (this.countActiveSubagents(ws.key) === 0 || wsStatus !== "THINKING" /* THINKING */ && wsStatus !== "EXECUTING_TOOL" /* EXECUTING_TOOL */) {
+      ws.peakActiveAgents = 0;
+    }
+    if (wsStatus === "WAITING_REVIEW" /* WAITING_REVIEW */ && ws.turnStartedAt !== void 0) {
+      const durationSeconds = Math.max(0, Math.floor((now - ws.turnStartedAt) / 1e3));
+      const toolCalls = ws.turnToolCount;
+      const peakAgents = ws.turnPeakAgents;
+      this.resetTurnMetrics(ws);
+      if (!this.onTurnCompleted) {
+        return;
+      }
+      const effectiveConfig = this.getEffectiveConfig(ws, now);
+      const minSeconds = effectiveConfig.notifyMinSeconds ?? DEFAULT_CONFIG.notifyMinSeconds ?? 180;
+      if (durationSeconds >= minSeconds) {
+        const privacyProfile = resolveEffectivePrivacyProfile(effectiveConfig);
+        const summary = {
+          workspaceKey: ws.key,
+          privacyProfile,
+          durationSeconds,
+          toolCalls,
+          peakAgents,
+          completedAt: now,
+          webhookUrl: effectiveConfig.webhookUrl
+        };
+        if (privacyProfile !== "stealth") {
+          summary.repoName = ws.gitInfo?.repoName || (ws.cwd ? path5.basename(ws.cwd) : void 0);
+          summary.branch = ws.gitInfo?.branch;
+          summary.repoUrl = this.resolveRepoButtonUrl(ws, effectiveConfig)?.url;
+        }
+        try {
+          this.onTurnCompleted(summary);
+        } catch {
+        }
+      }
+    }
+  }
+  /**
+   * Returns milliseconds until the next active subagent expires, or null if none exist.
+   */
+  getNextSubagentExpiryMs(now = this.now()) {
+    let minRemaining = null;
     for (const session of this.sessions.values()) {
-      if (session.isSubagent && now - session.updatedAt <= STALE_THRESHOLD_MS && (session.status === "THINKING" /* THINKING */ || session.status === "EXECUTING_TOOL" /* EXECUTING_TOOL */)) {
-        count++;
+      if (!session.isSubagent) continue;
+      const remaining = Math.max(1, this.subagentTtlMs - (now - session.updatedAt));
+      if (minRemaining === null || remaining < minRemaining) {
+        minRemaining = remaining;
+      }
+    }
+    return minRemaining;
+  }
+  /**
+   * Determines the overall presence status across all tracked workspaces based on precedence:
+   * EXECUTING_TOOL > THINKING > WAITING_REVIEW > IDLE > STOPPED
+   */
+  getCurrentStatus() {
+    this.pruneStaleSubagents(this.now());
+    return this.getWinningWorkspace()?.status ?? "STOPPED" /* STOPPED */;
+  }
+  countActiveSubagents(workspaceKey) {
+    let count = 0;
+    for (const session of this.sessions.values()) {
+      if (session.isSubagent && (session.status === "THINKING" /* THINKING */ || session.status === "EXECUTING_TOOL" /* EXECUTING_TOOL */)) {
+        if (workspaceKey === void 0 || session.workspaceKey === workspaceKey || workspaceKey !== DEFAULT_WORKSPACE_KEY && session.workspaceKey === DEFAULT_WORKSPACE_KEY) {
+          count++;
+        }
       }
     }
     return count;
   }
   /**
-   * Handles incoming Antigravity lifecycle hooks, updates session registry,
-   * performs subagent arbitration, and generates updated presence activity.
+   * Returns the count of currently active subagents (actively thinking or running tools).
+   * When workspaceKey is provided, scopes to that workspace (plus unassigned default subagents).
+   */
+  getActiveSubagentsCount(workspaceKey) {
+    this.pruneStaleSubagents(this.now());
+    return this.countActiveSubagents(workspaceKey);
+  }
+  /**
+   * Handles incoming Antigravity lifecycle hooks, updates workspace and session registries,
+   * performs workspace and subagent arbitration, and generates updated presence activity.
    */
   async handleHook(payload) {
     const convId = payload.conversationId || "default";
-    const now = Date.now();
-    if (payload.cwd) {
-      this.cwd = payload.cwd;
-    }
-    if (!this.cwd) {
-      this.cwd = process.cwd();
-    }
-    if (!this.gitInfo || this.cwd !== this.lastGitCwd || now - this.lastGitFetchTime > 5e3) {
-      try {
-        this.gitInfo = await getGitInfo(this.cwd);
-      } catch {
-        this.gitInfo = {};
-      }
-      this.lastGitCwd = this.cwd;
-      this.lastGitFetchTime = now;
-    }
+    const now = this.now();
+    this.pruneStaleSubagents(now);
     let session = this.sessions.get(convId);
+    const trimmedCwd = payload.cwd?.trim();
+    let resolvedCwd;
+    let targetWorkspaceKey;
+    if (trimmedCwd) {
+      resolvedCwd = path5.resolve(trimmedCwd);
+      targetWorkspaceKey = normalizeWorkspaceKey(resolvedCwd);
+    } else if (session) {
+      targetWorkspaceKey = session.workspaceKey;
+    } else {
+      targetWorkspaceKey = DEFAULT_WORKSPACE_KEY;
+    }
+    let workspace = this.workspaces.get(targetWorkspaceKey);
+    if (!workspace) {
+      workspace = {
+        key: targetWorkspaceKey,
+        cwd: resolvedCwd ?? process.cwd(),
+        lastGitFetchTime: 0,
+        lastConfigFetchTime: 0,
+        lastTechStackFetchTime: 0,
+        peakActiveAgents: 0,
+        turnToolCount: 0,
+        turnPeakAgents: 0,
+        updatedAt: now
+      };
+      this.workspaces.set(targetWorkspaceKey, workspace);
+    } else {
+      if (resolvedCwd) {
+        workspace.cwd = resolvedCwd;
+      }
+      workspace.updatedAt = now;
+    }
+    if (!workspace.gitInfo || now - workspace.lastGitFetchTime > 5e3) {
+      try {
+        workspace.gitInfo = await getGitInfo(workspace.cwd);
+      } catch {
+        workspace.gitInfo = {};
+      }
+      workspace.lastGitFetchTime = now;
+    }
+    session = this.sessions.get(convId);
+    if (!trimmedCwd && session) {
+      targetWorkspaceKey = session.workspaceKey;
+      workspace = this.workspaces.get(targetWorkspaceKey) ?? workspace;
+    }
     if (!session) {
       session = {
         conversationId: convId,
+        workspaceKey: targetWorkspaceKey,
         isSubagent: payload.isSubagent ?? false,
         status: "STOPPED" /* STOPPED */,
         updatedAt: now
       };
       this.sessions.set(convId, session);
     } else {
+      session.workspaceKey = targetWorkspaceKey;
       if (payload.isSubagent !== void 0) {
         session.isSubagent = payload.isSubagent;
       }
     }
     session.updatedAt = now;
     switch (payload.event) {
-      case "SessionStart":
+      case "SessionStart": {
+        session.status = "THINKING" /* THINKING */;
+        session.toolName = void 0;
+        session.toolArgs = void 0;
+        if (!workspace.startTimestamp) {
+          workspace.startTimestamp = now;
+        }
+        break;
+      }
       case "PreInvocation": {
         session.status = "THINKING" /* THINKING */;
         session.toolName = void 0;
         session.toolArgs = void 0;
-        if (!this.startTimestamp) {
-          this.startTimestamp = now;
+        if (!workspace.startTimestamp) {
+          workspace.startTimestamp = now;
         }
+        this.ensureTurnStarted(workspace, now);
         break;
       }
       case "PreToolUse": {
         session.status = "EXECUTING_TOOL" /* EXECUTING_TOOL */;
         session.toolName = payload.toolName;
         session.toolArgs = payload.toolArgs;
-        if (!this.startTimestamp) {
-          this.startTimestamp = now;
+        if (!workspace.startTimestamp) {
+          workspace.startTimestamp = now;
         }
+        this.ensureTurnStarted(workspace, now);
+        workspace.turnToolCount += 1;
         break;
       }
       case "PostToolUse": {
@@ -31730,48 +32471,40 @@ var PresenceStateMachine = class {
         break;
       }
       case "PostInvocation": {
-        if (session.isSubagent) {
-          session.status = "STOPPED" /* STOPPED */;
-        } else {
-          session.status = "WAITING_REVIEW" /* WAITING_REVIEW */;
+        if (session.status !== "EXECUTING_TOOL" /* EXECUTING_TOOL */) {
+          if (session.isSubagent) {
+            session.status = "STOPPED" /* STOPPED */;
+          } else {
+            session.status = "WAITING_REVIEW" /* WAITING_REVIEW */;
+          }
         }
-        session.toolName = void 0;
-        session.toolArgs = void 0;
         break;
       }
       case "Stop": {
-        if (payload.terminationReason === "USER_CANCELED") {
-          if (!session.isSubagent) {
-            for (const s of this.sessions.values()) {
-              s.status = "STOPPED" /* STOPPED */;
-              s.toolName = void 0;
-              s.toolArgs = void 0;
-            }
-          } else {
-            session.status = "STOPPED" /* STOPPED */;
-            session.toolName = void 0;
-            session.toolArgs = void 0;
-          }
-        } else {
+        if (payload.terminationReason === "NO_TOOL_CALL") {
           if (session.isSubagent) {
             session.status = "STOPPED" /* STOPPED */;
-            session.toolName = void 0;
-            session.toolArgs = void 0;
           } else {
+            session.status = "WAITING_REVIEW" /* WAITING_REVIEW */;
+          }
+        } else {
+          if (!session.isSubagent) {
             for (const s of this.sessions.values()) {
-              if (!s.isSubagent) {
-                s.status = "WAITING_REVIEW" /* WAITING_REVIEW */;
-                s.toolName = void 0;
-                s.toolArgs = void 0;
+              if (s.workspaceKey === targetWorkspaceKey) {
+                s.status = "STOPPED" /* STOPPED */;
               }
             }
+          } else {
+            session.status = "STOPPED" /* STOPPED */;
           }
         }
         break;
       }
       case "SessionEnd": {
         for (const s of this.sessions.values()) {
-          s.status = "STOPPED" /* STOPPED */;
+          if (s.workspaceKey === targetWorkspaceKey) {
+            s.status = "STOPPED" /* STOPPED */;
+          }
         }
         break;
       }
@@ -31782,17 +32515,36 @@ var PresenceStateMachine = class {
     if ((payload.isSubagent || session.isSubagent) && (payload.event === "Stop" || isTerminated)) {
       this.sessions.delete(convId);
     }
-    const currentStatus = this.getCurrentStatus();
-    if (currentStatus === "STOPPED" /* STOPPED */) {
-      this.startTimestamp = void 0;
-      return null;
+    if (payload.event === "SessionEnd" || payload.event === "Stop" && payload.terminationReason !== "NO_TOOL_CALL" && !session.isSubagent) {
+      for (const [id, s] of this.sessions.entries()) {
+        if (s.workspaceKey === targetWorkspaceKey && s.isSubagent && s.status === "STOPPED" /* STOPPED */) {
+          this.sessions.delete(id);
+        }
+      }
     }
-    return this.buildActivity(currentStatus);
+    for (const ws of this.workspaces.values()) {
+      const wsStatus = this.getWorkspaceStatus(ws.key);
+      if (ws.turnStartedAt !== void 0 && (wsStatus === "THINKING" /* THINKING */ || wsStatus === "EXECUTING_TOOL" /* EXECUTING_TOOL */)) {
+        let activePrimaryCount = 0;
+        for (const s of this.sessions.values()) {
+          if (s.workspaceKey === ws.key && !s.isSubagent && (s.status === "THINKING" /* THINKING */ || s.status === "EXECUTING_TOOL" /* EXECUTING_TOOL */)) {
+            activePrimaryCount++;
+            break;
+          }
+        }
+        const activeAgentsInWs = (activePrimaryCount > 0 ? 1 : 0) + this.countActiveSubagents(ws.key);
+        ws.turnPeakAgents = Math.max(ws.turnPeakAgents, activeAgentsInWs);
+      }
+      this.syncWorkspaceLifecycle(ws, now);
+    }
+    return this.buildActivity();
   }
   /**
    * Handles 5-minute inactivity timeout, transitioning WAITING_REVIEW sessions to IDLE.
    */
   handleIdleTimeout() {
+    const now = this.now();
+    this.pruneStaleSubagents(now);
     const current = this.getCurrentStatus();
     if (current === "WAITING_REVIEW" /* WAITING_REVIEW */) {
       for (const session of this.sessions.values()) {
@@ -31800,23 +32552,23 @@ var PresenceStateMachine = class {
           session.status = "IDLE" /* IDLE */;
         }
       }
-      return this.buildActivity("IDLE" /* IDLE */);
+      return this.buildActivity();
     }
     if (current === "IDLE" /* IDLE */) {
-      return this.buildActivity("IDLE" /* IDLE */);
+      return this.buildActivity();
     }
     if (current === "STOPPED" /* STOPPED */) {
       return null;
     }
-    return this.buildActivity(current);
+    return this.buildActivity();
   }
   /**
-   * Finds the session currently executing a tool, preferring the most recent.
+   * Finds the session currently executing a tool in the given workspace, preferring the most recent.
    */
-  getExecutingSession() {
+  getExecutingSession(workspaceKey) {
     let latest;
     for (const session of this.sessions.values()) {
-      if (session.status === "EXECUTING_TOOL" /* EXECUTING_TOOL */) {
+      if (session.workspaceKey === workspaceKey && session.status === "EXECUTING_TOOL" /* EXECUTING_TOOL */) {
         if (!latest || session.updatedAt >= latest.updatedAt) {
           latest = session;
         }
@@ -31825,51 +32577,217 @@ var PresenceStateMachine = class {
     return latest;
   }
   /**
-   * Formats repository action buttons for Discord Rich Presence.
+   * Prunes stale subagents once and returns the prune count along with the resulting status and activity.
    */
-  getButtons() {
-    if (this.config.showRepoButton && !this.config.privacyMode && this.gitInfo?.remoteUrl) {
-      return [{ label: "View Repository", url: this.gitInfo.remoteUrl }];
+  reapStaleSubagents() {
+    const prunedCount = this.pruneStaleSubagents(this.now());
+    const winning = this.getWinningWorkspace();
+    if (!winning) {
+      return { prunedCount, status: "STOPPED" /* STOPPED */, activity: null };
     }
-    return void 0;
+    return {
+      prunedCount,
+      status: winning.status,
+      activity: this.buildActivity(winning)
+    };
   }
   /**
-   * Formats the Discord state string showing project and branch info.
+   * Returns the currently active PresenceActivity payload, or null if stopped.
    */
-  formatState(status) {
-    const repoName = this.gitInfo?.repoName || (this.cwd ? path3.basename(this.cwd) : void 0);
-    const branch = this.gitInfo?.branch;
-    if (status === "IDLE" /* IDLE */) {
-      if (repoName) {
-        return `Project: ${repoName}`;
-      }
+  getCurrentActivity() {
+    this.pruneStaleSubagents(this.now());
+    return this.buildActivity();
+  }
+  getEffectiveConfig(workspace, now = this.now()) {
+    if (this.enableWorkspaceConfig && workspace.key !== DEFAULT_WORKSPACE_KEY && (workspace.workspaceOverrides === void 0 || now - workspace.lastConfigFetchTime > this.configCacheTtlMs)) {
+      workspace.workspaceOverrides = toWorkspaceOverrides(
+        loadConfigFile(getWorkspaceConfigPath(workspace.cwd))
+      );
+      workspace.lastConfigFetchTime = now;
+    }
+    return {
+      ...this.baseConfig,
+      ...workspace.workspaceOverrides ?? {},
+      ...this.envOverrides
+    };
+  }
+  /**
+   * Returns the effective idleTimeoutSeconds for the currently winning workspace,
+   * falling back to the daemon/base config idleTimeoutSeconds.
+   */
+  getActiveIdleTimeoutSeconds() {
+    const winning = this.getWinningWorkspace();
+    if (!winning) {
+      return this.config.idleTimeoutSeconds;
+    }
+    return this.getEffectiveConfig(winning.workspace).idleTimeoutSeconds;
+  }
+  /**
+   * Resolves and caches the workspace manifest tech stack with techStackCacheTtlMs.
+   * Strictly skips DEFAULT_WORKSPACE_KEY so omitted cwd never scans process.cwd().
+   */
+  getWorkspaceTechStack(workspace, now = this.now()) {
+    if (workspace.key === DEFAULT_WORKSPACE_KEY) {
       return void 0;
     }
-    if (repoName && branch) {
-      return `Project: ${repoName} (${branch})`;
+    if (workspace.lastTechStackFetchTime === 0 || now - workspace.lastTechStackFetchTime > this.techStackCacheTtlMs) {
+      workspace.workspaceTechStack = detectWorkspaceTechStack(workspace.cwd);
+      workspace.lastTechStackFetchTime = now;
     }
-    if (repoName) {
-      return `Project: ${repoName}`;
+    return workspace.workspaceTechStack;
+  }
+  /**
+   * Resolves the contextual tech stack icon for the current activity while suppressing
+   * both file-level and workspace-manifest detection on sensitive file operations.
+   */
+  resolveActiveTechStack(workspace, status, effectiveConfig, profile, activeSession, now) {
+    if (profile === "stealth" || !shouldUseTechStackIcons(effectiveConfig, profile)) {
+      return { isSensitiveTarget: false };
     }
-    if (branch) {
-      return `Branch: ${branch}`;
+    const slot = effectiveConfig.techStackIconSlot ?? "small";
+    if (status === "EXECUTING_TOOL" /* EXECUTING_TOOL */) {
+      const rawPath = extractToolFilePath(activeSession?.toolArgs);
+      if (rawPath && isSensitiveFilename(rawPath)) {
+        return { isSensitiveTarget: true };
+      }
+      return {
+        stack: detectTechStackFromFilePath(rawPath) ?? this.getWorkspaceTechStack(workspace, now),
+        isSensitiveTarget: false
+      };
+    }
+    if (slot === "large" && (status === "THINKING" /* THINKING */ || status === "WAITING_REVIEW" /* WAITING_REVIEW */)) {
+      return {
+        stack: this.getWorkspaceTechStack(workspace, now),
+        isSensitiveTarget: false
+      };
+    }
+    return { isSensitiveTarget: false };
+  }
+  /**
+   * Resolves the repository or branch button target for a workspace according to config.
+   */
+  resolveRepoButtonUrl(workspace, effectiveConfig) {
+    if (!effectiveConfig.showRepoButton || !workspace.gitInfo?.remoteUrl) {
+      return void 0;
+    }
+    const showBranchUrl = effectiveConfig.showBranchUrl ?? true;
+    const branchUrl = showBranchUrl ? buildBranchUrl(
+      workspace.gitInfo.remoteUrl,
+      workspace.gitInfo.branch,
+      workspace.gitInfo.hasUpstream
+    ) : void 0;
+    if (branchUrl) {
+      return { label: "View Branch", url: branchUrl };
+    }
+    const rootUrl = validateRpcButtonUrl(workspace.gitInfo.remoteUrl);
+    if (rootUrl) {
+      return { label: "View Repository", url: rootUrl };
     }
     return void 0;
   }
   /**
-   * Constructs the full PresenceActivity payload based on current status and active sessions.
+   * Formats repository/branch and optional companion action buttons for Discord Rich Presence.
+   * Enforces valid HTTP/HTTPS URL, max 512 URL length, 2-32 label length, max 2 buttons.
    */
-  buildActivity(status) {
-    if (status === "STOPPED" /* STOPPED */) {
+  getButtons(workspace, effectiveConfig, profile) {
+    if (profile === "stealth") {
+      return void 0;
+    }
+    const buttons = [];
+    const repoButton = this.resolveRepoButtonUrl(workspace, effectiveConfig);
+    if (repoButton) {
+      buttons.push(repoButton);
+    }
+    const customLabel = truncateRpcText(effectiveConfig.customButtonLabel, 32);
+    const trimmedCustomUrl = effectiveConfig.customButtonUrl?.trim();
+    const customUrl = trimmedCustomUrl ? validateRpcButtonUrl(trimmedCustomUrl) : void 0;
+    if (customLabel && customUrl) {
+      buttons.push({ label: customLabel, url: customUrl });
+    }
+    return buttons.length > 0 ? buttons.slice(0, 2) : void 0;
+  }
+  /**
+   * Formats the Discord state string showing project and branch info for the winning workspace.
+   * Truncates output to Discord's 128 character limit.
+   */
+  formatState(workspace, status) {
+    const repoName = workspace.gitInfo?.repoName || (workspace.cwd ? path5.basename(workspace.cwd) : void 0);
+    const branch = workspace.gitInfo?.branch;
+    let rawState;
+    if (status === "IDLE" /* IDLE */) {
+      if (repoName) {
+        rawState = `Project: ${repoName}`;
+      }
+    } else if (repoName && branch) {
+      rawState = `Project: ${repoName} (${branch})`;
+    } else if (repoName) {
+      rawState = `Project: ${repoName}`;
+    } else if (branch) {
+      rawState = `Branch: ${branch}`;
+    }
+    return truncateRpcText(rawState, 128);
+  }
+  /**
+   * Computes Discord RPC party metrics for an active subagent swarm in the winning workspace.
+   * Resets peakActiveAgents when no subagents are active or the workspace is not actively working.
+   */
+  buildPartyMetrics(workspace, status, subCount) {
+    if (status !== "THINKING" /* THINKING */ && status !== "EXECUTING_TOOL" /* EXECUTING_TOOL */ || subCount <= 0) {
+      workspace.peakActiveAgents = 0;
+      return void 0;
+    }
+    let activePrimary;
+    let fallbackPrimary;
+    for (const session of this.sessions.values()) {
+      if (session.workspaceKey !== workspace.key || session.isSubagent) continue;
+      const isActive = session.status === "THINKING" /* THINKING */ || session.status === "EXECUTING_TOOL" /* EXECUTING_TOOL */;
+      if (isActive && (!activePrimary || session.updatedAt >= activePrimary.updatedAt)) {
+        activePrimary = session;
+      }
+      if (!fallbackPrimary || session.updatedAt >= fallbackPrimary.updatedAt) {
+        fallbackPrimary = session;
+      }
+    }
+    const activeAgents = (activePrimary ? 1 : 0) + subCount;
+    workspace.peakActiveAgents = Math.max(workspace.peakActiveAgents, activeAgents);
+    const rawPartyId = activePrimary?.conversationId ?? fallbackPrimary?.conversationId ?? "antigravity-swarm";
+    const partyId = truncateRpcText(rawPartyId, 128) || "antigravity-swarm";
+    return {
+      id: partyId,
+      size: [activeAgents, workspace.peakActiveAgents]
+    };
+  }
+  /**
+   * Constructs the full PresenceActivity payload for the winning workspace.
+   */
+  buildActivity(winning = this.getWinningWorkspace()) {
+    if (!winning) {
       return null;
     }
-    if (!this.startTimestamp) {
-      this.startTimestamp = Date.now();
+    const { workspace, status } = winning;
+    const now = this.now();
+    if (!workspace.startTimestamp) {
+      workspace.startTimestamp = now;
+    }
+    const effectiveConfig = this.getEffectiveConfig(workspace, now);
+    const profile = resolveEffectivePrivacyProfile(effectiveConfig);
+    if (profile === "stealth") {
+      if (status === "STOPPED" /* STOPPED */) {
+        return null;
+      }
+      workspace.peakActiveAgents = 0;
+      return {
+        details: "Working in Antigravity",
+        startTimestamp: workspace.startTimestamp,
+        largeImageKey: this.largeImageKey,
+        largeImageText: truncateRpcText(this.largeImageText, 128)
+      };
     }
     let details;
     let smallImageKey;
     let smallImageText;
-    const subCount = this.getActiveSubagentsCount();
+    let activeSession;
+    const subCount = this.countActiveSubagents(workspace.key);
     switch (status) {
       case "THINKING" /* THINKING */: {
         const subSuffix = subCount > 0 ? ` (${subCount} subagent${subCount > 1 ? "s" : ""} active)` : "";
@@ -31879,15 +32797,17 @@ var PresenceStateMachine = class {
         break;
       }
       case "EXECUTING_TOOL" /* EXECUTING_TOOL */: {
-        const activeSession = this.getExecutingSession();
+        activeSession = this.getExecutingSession(workspace.key);
         const action = mapToolToAction(
           activeSession?.toolName || "",
           activeSession?.toolArgs,
-          this.config.privacyMode
+          profile
         );
         const isExecutingSubagent = activeSession?.isSubagent ?? false;
         const subSuffix = !isExecutingSubagent && subCount > 0 || isExecutingSubagent && subCount > 1 ? ` (${subCount} subagent${subCount > 1 ? "s" : ""} active)` : "";
-        details = `${action}${subSuffix}`;
+        const maxActionLen = Math.max(2, 128 - subSuffix.length);
+        const truncatedAction = truncateRpcText(action, maxActionLen) || action;
+        details = truncateRpcText(`${truncatedAction}${subSuffix}`, 128);
         smallImageKey = "gear";
         smallImageText = "Executing tool";
         break;
@@ -31907,22 +32827,47 @@ var PresenceStateMachine = class {
       default:
         return null;
     }
-    return {
-      details,
-      state: this.formatState(status),
-      startTimestamp: this.startTimestamp,
-      largeImageKey: this.largeImageKey,
-      largeImageText: this.largeImageText,
+    let largeImageKey = this.largeImageKey;
+    let largeImageText = this.largeImageText;
+    const slot = effectiveConfig.techStackIconSlot ?? "small";
+    const { stack: activeStack, isSensitiveTarget } = this.resolveActiveTechStack(
+      workspace,
+      status,
+      effectiveConfig,
+      profile,
+      activeSession,
+      now
+    );
+    if (activeStack && !isSensitiveTarget) {
+      if (slot === "large") {
+        largeImageKey = truncateRpcText(activeStack.assetKey, 32) ?? this.largeImageKey;
+        largeImageText = truncateRpcText(`${activeStack.label} \u2014 ${this.largeImageText}`, 128) ?? this.largeImageText;
+      } else if (status === "EXECUTING_TOOL" /* EXECUTING_TOOL */) {
+        smallImageKey = truncateRpcText(activeStack.assetKey, 32) ?? "gear";
+        smallImageText = truncateRpcText(activeStack.label, 128) ?? "Executing tool";
+      }
+    }
+    const party = this.buildPartyMetrics(workspace, status, subCount);
+    const activity = {
+      details: truncateRpcText(details, 128),
+      state: this.formatState(workspace, status),
+      startTimestamp: workspace.startTimestamp,
+      largeImageKey,
+      largeImageText: truncateRpcText(largeImageText, 128),
       smallImageKey,
-      smallImageText,
-      buttons: this.getButtons()
+      smallImageText: truncateRpcText(smallImageText, 128),
+      buttons: this.getButtons(workspace, effectiveConfig, profile)
     };
+    if (party) {
+      activity.party = party;
+    }
+    return activity;
   }
 };
 
 // src/ipc.ts
 import net from "node:net";
-import fs from "node:fs";
+import fs3 from "node:fs";
 function getIpcAddress() {
   if (process.env.AGY_IPC_PATH) {
     return process.env.AGY_IPC_PATH;
@@ -31949,9 +32894,15 @@ var IpcServer = class {
    */
   async start() {
     if (this._isListening) return;
-    if (process.platform !== "win32" && fs.existsSync(this.path)) {
+    if (process.platform !== "win32" && fs3.existsSync(this.path)) {
+      const active = await probeSocketActive(this.path, 50);
+      if (active) {
+        const err = new Error(`EADDRINUSE: address already in use ${this.path}`);
+        err.code = "EADDRINUSE";
+        throw err;
+      }
       try {
-        fs.unlinkSync(this.path);
+        fs3.unlinkSync(this.path);
       } catch {
       }
     }
@@ -32016,9 +32967,9 @@ var IpcServer = class {
       this.server.close(() => {
         this._isListening = false;
         this.server = null;
-        if (process.platform !== "win32" && fs.existsSync(this.path)) {
+        if (process.platform !== "win32" && fs3.existsSync(this.path)) {
           try {
-            fs.unlinkSync(this.path);
+            fs3.unlinkSync(this.path);
           } catch {
           }
         }
@@ -32027,6 +32978,185 @@ var IpcServer = class {
     });
   }
 };
+function probeSocketActive(socketPath, timeoutMs = 50) {
+  return new Promise((resolve) => {
+    let settled = false;
+    let client = null;
+    const finish = (result) => {
+      if (!settled) {
+        settled = true;
+        if (client) {
+          try {
+            client.setTimeout(0);
+          } catch {
+          }
+          client.removeAllListeners();
+          client.on("error", () => {
+          });
+          try {
+            client.destroy();
+          } catch {
+          }
+        }
+        resolve(result);
+      }
+    };
+    try {
+      client = net.createConnection(socketPath);
+      client.setTimeout(timeoutMs);
+      client.once("connect", () => finish(true));
+      client.once("timeout", () => finish(false));
+      client.once("error", () => finish(false));
+      client.once("close", () => finish(false));
+    } catch {
+      finish(false);
+    }
+  });
+}
+
+// src/webhook.ts
+var DEFAULT_WEBHOOK_TIMEOUT_MS = 2500;
+var EMBED_COLOR_GREEN = 2278750;
+var MAX_WEBHOOK_URL_LENGTH = 512;
+var ALLOWED_DISCORD_WEBHOOK_HOSTS = /* @__PURE__ */ new Set([
+  "discord.com",
+  "ptb.discord.com",
+  "canary.discord.com",
+  "discordapp.com",
+  "ptb.discordapp.com",
+  "canary.discordapp.com"
+]);
+var DISCORD_WEBHOOK_PATH_REGEX = /^\/api(?:\/v\d+)?\/webhooks\/\d+\/[A-Za-z0-9._-]+\/?$/;
+function validateDiscordWebhookUrl(raw) {
+  if (!raw || typeof raw !== "string") {
+    return void 0;
+  }
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > MAX_WEBHOOK_URL_LENGTH) {
+    return void 0;
+  }
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return void 0;
+  }
+  if (parsed.protocol !== "https:") {
+    return void 0;
+  }
+  if (parsed.username || parsed.password || parsed.port !== "") {
+    return void 0;
+  }
+  if (!ALLOWED_DISCORD_WEBHOOK_HOSTS.has(parsed.hostname.toLowerCase())) {
+    return void 0;
+  }
+  if (!DISCORD_WEBHOOK_PATH_REGEX.test(parsed.pathname)) {
+    return void 0;
+  }
+  return trimmed;
+}
+function formatDuration(seconds) {
+  if (!Number.isFinite(seconds) || seconds <= 0) {
+    return "0s";
+  }
+  const total = Math.floor(seconds);
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor(total % 3600 / 60);
+  const secs = total % 60;
+  if (hours > 0) {
+    return `${hours}h ${minutes}m ${secs}s`;
+  }
+  if (minutes > 0) {
+    return `${minutes}m ${secs}s`;
+  }
+  return `${secs}s`;
+}
+function buildWebhookPayload(summary) {
+  const timestamp = Number.isFinite(summary.completedAt) ? new Date(summary.completedAt).toISOString() : (/* @__PURE__ */ new Date()).toISOString();
+  const footer = { text: "Antigravity Discord RPC" };
+  if (summary.privacyProfile === "stealth") {
+    return {
+      embeds: [
+        {
+          title: "Antigravity Task Ready for Review",
+          color: EMBED_COLOR_GREEN,
+          fields: [
+            { name: "Duration", value: formatDuration(summary.durationSeconds), inline: true },
+            { name: "Status", value: "Waiting for review", inline: true }
+          ],
+          footer,
+          timestamp
+        }
+      ]
+    };
+  }
+  const fields = [];
+  const repoName = summary.repoName?.trim();
+  if (repoName) {
+    fields.push({ name: "Project", value: repoName, inline: true });
+  }
+  const branch = summary.branch?.trim();
+  if (branch) {
+    fields.push({ name: "Branch", value: branch, inline: true });
+  }
+  fields.push({ name: "Duration", value: formatDuration(summary.durationSeconds), inline: true });
+  const toolCalls = Number.isFinite(summary.toolCalls) && summary.toolCalls >= 0 ? Math.floor(summary.toolCalls) : 0;
+  fields.push({
+    name: "Steps",
+    value: toolCalls === 1 ? "1 tool call" : `${toolCalls} tool calls`,
+    inline: true
+  });
+  if (summary.privacyProfile === "showcase" && Number.isFinite(summary.peakAgents) && summary.peakAgents > 1) {
+    fields.push({
+      name: "Agents",
+      value: `${Math.floor(summary.peakAgents)} peak agents`,
+      inline: true
+    });
+  }
+  const embed = {
+    title: "Task Ready for Review",
+    color: EMBED_COLOR_GREEN,
+    fields,
+    footer,
+    timestamp
+  };
+  if (summary.privacyProfile === "showcase" && summary.repoUrl) {
+    const validatedRepoUrl = validateRpcButtonUrl(summary.repoUrl);
+    if (validatedRepoUrl) {
+      embed.url = validatedRepoUrl;
+    }
+  }
+  return { embeds: [embed] };
+}
+async function sendTaskCompletedWebhook(summary, options) {
+  const validatedUrl = validateDiscordWebhookUrl(summary.webhookUrl);
+  if (!validatedUrl) {
+    return false;
+  }
+  const fetchFn = options?.fetchImpl ?? globalThis.fetch;
+  if (typeof fetchFn !== "function") {
+    return false;
+  }
+  const rawTimeout = options?.timeoutMs;
+  const timeoutMs = typeof rawTimeout === "number" && Number.isFinite(rawTimeout) && rawTimeout > 0 ? rawTimeout : DEFAULT_WEBHOOK_TIMEOUT_MS;
+  const payload = buildWebhookPayload(summary);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  timer.unref?.();
+  try {
+    const response = await fetchFn(validatedUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      signal: controller.signal
+    });
+    return Boolean(response && response.ok);
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 // src/daemon.ts
 var RpcDaemon = class {
@@ -32034,7 +33164,15 @@ var RpcDaemon = class {
   stateMachine;
   ipcServer;
   throttleMs;
-  isCustomClient;
+  reconnectBaseMs;
+  reconnectMaxMs;
+  watchdogMs;
+  activeWatchdogMs;
+  onWatchdogExit;
+  clientFactory;
+  hasCustomClient;
+  webhookFetch;
+  webhookTimeoutMs;
   rpcClient;
   _isConnected = false;
   isConnecting = false;
@@ -32042,98 +33180,211 @@ var RpcDaemon = class {
   lastUpdateTime = 0;
   throttleTimer = null;
   pendingActivity = void 0;
-  lastSentActivity = null;
   idleTimer = null;
   reconnectTimer = null;
+  reconnectAttempt = 0;
+  watchdogTimer = null;
+  subagentReaperTimer = null;
+  lastSentSignature = void 0;
   constructor(config = DEFAULT_CONFIG, options = {}) {
     this.config = config;
-    this.stateMachine = new PresenceStateMachine(this.config);
+    this.webhookFetch = options.webhookFetch;
+    this.webhookTimeoutMs = options.webhookTimeoutMs;
+    this.stateMachine = new PresenceStateMachine(this.config, {
+      subagentTtlMs: options.subagentTtlMs,
+      env: options.env,
+      globalConfig: options.globalConfig,
+      enableWorkspaceConfig: options.enableWorkspaceConfig,
+      onTurnCompleted: (summary) => {
+        if (this.isStopping || !summary.webhookUrl) {
+          return;
+        }
+        void sendTaskCompletedWebhook(summary, {
+          fetchImpl: this.webhookFetch,
+          timeoutMs: this.webhookTimeoutMs
+        }).catch(() => {
+        });
+      }
+    });
     this.ipcServer = new IpcServer(options.ipcPath);
     this.throttleMs = options.throttleMs ?? 2e3;
-    this.isCustomClient = Boolean(options.rpcClient);
-    this.rpcClient = options.rpcClient ?? new import_discord_rpc.Client({ clientId: this.config.clientId });
+    this.reconnectBaseMs = options.reconnectBaseMs ?? 2e3;
+    this.reconnectMaxMs = options.reconnectMaxMs ?? 3e4;
+    this.watchdogMs = options.watchdogMs ?? 18e5;
+    this.activeWatchdogMs = options.activeWatchdogMs ?? 144e5;
+    this.onWatchdogExit = options.onWatchdogExit;
+    this.clientFactory = options.clientFactory;
+    this.hasCustomClient = Boolean(options.rpcClient);
+    this.rpcClient = options.rpcClient ?? this.createNewClient();
     this.setupRpcClientEvents();
   }
   get isConnected() {
     return this._isConnected;
   }
+  createNewClient() {
+    if (this.clientFactory) {
+      return this.clientFactory();
+    }
+    return new import_discord_rpc.Client({ clientId: this.config.clientId });
+  }
+  detachRpcClientEvents(client) {
+    if (!client) return;
+    try {
+      if (typeof client.removeAllListeners === "function") {
+        client.removeAllListeners();
+      }
+      if (typeof client.on === "function") {
+        client.on("error", () => {
+        });
+      }
+    } catch {
+    }
+    try {
+      if (client.transport) {
+        if (typeof client.transport.removeAllListeners === "function") {
+          client.transport.removeAllListeners();
+        }
+        if (typeof client.transport.on === "function") {
+          client.transport.on("error", () => {
+          });
+        }
+      }
+    } catch {
+    }
+  }
   setupRpcClientEvents() {
     if (!this.rpcClient) return;
-    if (typeof this.rpcClient.on === "function") {
-      this.rpcClient.on("ready", () => {
-        this._isConnected = true;
-      });
-      this.rpcClient.on("connected", () => {
-        this._isConnected = true;
-      });
-      this.rpcClient.on("disconnected", () => {
-        this._isConnected = false;
-      });
-      this.rpcClient.on("error", () => {
-        this._isConnected = false;
-      });
+    const client = this.rpcClient;
+    const onConnect = () => {
+      if (this.rpcClient !== client) return;
+      this._isConnected = true;
+      this.reconnectAttempt = 0;
+      this.clearReconnectTimer();
+    };
+    const onDisconnect = () => {
+      if (this.rpcClient !== client) return;
+      this._isConnected = false;
+      this.lastSentSignature = void 0;
+      if (!this.isStopping) {
+        this.scheduleReconnect();
+      }
+    };
+    if (typeof client.on === "function") {
+      client.on("ready", onConnect);
+      client.on("connected", onConnect);
+      client.on("disconnected", onDisconnect);
+      client.on("error", onDisconnect);
     }
-    if (this.rpcClient.transport && typeof this.rpcClient.transport.on === "function") {
-      this.rpcClient.transport.on("error", () => {
-        this._isConnected = false;
-      });
-      this.rpcClient.transport.on("close", () => {
-        this._isConnected = false;
-      });
+    if (client.transport && typeof client.transport.on === "function") {
+      client.transport.on("error", onDisconnect);
+      client.transport.on("close", onDisconnect);
     }
   }
   /**
    * Connects to local Discord RPC socket defensively.
-   * Recreates the client instance if disconnected to avoid stale/destroyed sockets in @xhayper/discord-rpc.
    */
   async connectDiscord() {
     if (this._isConnected || this.isConnecting || this.isStopping) return;
     this.isConnecting = true;
+    this.clearReconnectTimer();
     try {
-      if (!this.isCustomClient) {
-        if (this.rpcClient) {
-          try {
+      if (!this.hasCustomClient && this.reconnectAttempt > 0) {
+        this.detachRpcClientEvents(this.rpcClient);
+        try {
+          if (this.rpcClient?.destroy) {
             await this.rpcClient.destroy();
-          } catch {
           }
+        } catch {
         }
-        this.rpcClient = new import_discord_rpc.Client({ clientId: this.config.clientId });
+        this.rpcClient = this.createNewClient();
         this.setupRpcClientEvents();
       }
       await this.rpcClient.login();
       this._isConnected = true;
+      this.reconnectAttempt = 0;
+      this.clearReconnectTimer();
     } catch {
       this._isConnected = false;
+      this.scheduleReconnect();
     } finally {
       this.isConnecting = false;
     }
   }
+  scheduleReconnect() {
+    if (this.isStopping || this._isConnected || this.reconnectTimer) return;
+    const delay = Math.min(
+      this.reconnectMaxMs,
+      this.reconnectBaseMs * Math.pow(2, this.reconnectAttempt)
+    );
+    this.reconnectAttempt++;
+    this.reconnectTimer = setTimeout(async () => {
+      this.reconnectTimer = null;
+      if (this.isStopping || this._isConnected) return;
+      await this.connectDiscord();
+      if (this._isConnected) {
+        await this.reSyncPresence();
+      }
+    }, delay);
+    this.reconnectTimer.unref();
+  }
+  clearReconnectTimer() {
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
+  async reSyncPresence() {
+    if (this.isStopping || !this._isConnected) return;
+    const currentStatus = this.stateMachine.getCurrentStatus();
+    if (currentStatus !== "STOPPED" /* STOPPED */) {
+      const currentActivity = this.stateMachine.getCurrentActivity();
+      await this.sendPresenceToDiscord(currentActivity);
+    }
+  }
   /**
-   * Starts the IPC server, connects to Discord RPC, and activates auto-reconnection loop.
+   * Starts the IPC server and connects to Discord RPC.
    */
   async start() {
     this.isStopping = false;
+    const rawInitialPayload = process.env.AGY_INITIAL_PAYLOAD;
+    delete process.env.AGY_INITIAL_PAYLOAD;
+    const initialPayload = decodeInitialPayload(rawInitialPayload);
+    try {
+      await this.stateMachine.handleHook({ event: "Init", isSubagent: true, conversationId: "__init__" });
+    } catch {
+    }
+    if (initialPayload) {
+      await this.applyHookToState(initialPayload);
+    } else {
+      this.resetWatchdogTimer(this.stateMachine.getCurrentStatus());
+    }
     this.ipcServer.onMessage = async (payload) => {
       await this.handlePayload(payload);
     };
     await this.ipcServer.start();
     await this.connectDiscord();
-    this.startReconnectLoop();
+    if (this._isConnected && this.stateMachine.getCurrentStatus() !== "STOPPED" /* STOPPED */ && !this.lastSentSignature) {
+      this.lastUpdateTime = Date.now();
+      await this.reSyncPresence();
+    }
   }
   /**
    * Gracefully stops the daemon, clears Discord Rich Presence, and shuts down IPC.
    */
   async stop() {
     this.isStopping = true;
-    this.stopReconnectLoop();
+    this.clearWatchdogTimer();
+    this.clearReconnectTimer();
     this.clearIdleTimer();
     this.clearThrottleTimer();
+    this.clearSubagentReaperTimer();
     if (this._isConnected && this.rpcClient.user?.clearActivity) {
       try {
         await this.rpcClient.user.clearActivity();
       } catch {
       }
     }
+    this.detachRpcClientEvents(this.rpcClient);
     if (this.rpcClient.destroy) {
       try {
         await this.rpcClient.destroy();
@@ -32141,38 +33392,59 @@ var RpcDaemon = class {
       }
     }
     this._isConnected = false;
+    this.lastSentSignature = void 0;
     await this.ipcServer.stop();
   }
+  syncLifecycleTimers(status) {
+    if (status === "WAITING_REVIEW" /* WAITING_REVIEW */) {
+      this.resetIdleTimer();
+    } else if (status === "STOPPED" /* STOPPED */) {
+      this.clearIdleTimer();
+    }
+    this.resetWatchdogTimer(status);
+  }
   /**
-   * Processes an incoming Antigravity lifecycle hook event.
+   * Applies an incoming Antigravity lifecycle hook event to internal state and watchdog timers.
    */
-  async handlePayload(payload) {
+  async applyHookToState(payload) {
     if (payload.event === "PreInvocation" || payload.event === "PreToolUse") {
       this.clearIdleTimer();
     }
     const activity = await this.stateMachine.handleHook(payload);
     const currentStatus = this.stateMachine.getCurrentStatus();
-    if (currentStatus === "WAITING_REVIEW" /* WAITING_REVIEW */) {
-      this.resetIdleTimer();
-    } else if (currentStatus === "STOPPED" /* STOPPED */) {
-      this.clearIdleTimer();
-    }
+    this.syncLifecycleTimers(currentStatus);
+    this.resetSubagentReaperTimer();
+    return activity;
+  }
+  /**
+   * Processes an incoming Antigravity lifecycle hook event.
+   */
+  async handlePayload(payload) {
+    const activity = await this.applyHookToState(payload);
     this.schedulePresenceUpdate(activity);
+  }
+  computeSignature(activity) {
+    if (activity === null) {
+      return "CLEARED";
+    }
+    return JSON.stringify({
+      details: activity.details,
+      state: activity.state,
+      largeImageKey: activity.largeImageKey,
+      largeImageText: activity.largeImageText,
+      smallImageKey: activity.smallImageKey,
+      smallImageText: activity.smallImageText,
+      buttons: activity.buttons,
+      party: activity.party
+    });
   }
   /**
    * Schedules a throttled presence update to Discord to adhere to the 2-second rate limit.
-   * Transitions to WAITING_REVIEW, IDLE, or STOPPED are treated as priority and flush immediately.
    */
   schedulePresenceUpdate(activity) {
     const now = Date.now();
     const elapsed = now - this.lastUpdateTime;
-    const isPriorityState = activity === null || activity.smallImageKey === "hourglass" || activity.smallImageKey === "zzz";
-    if (this.throttleMs === 0 || isPriorityState || elapsed >= this.throttleMs && !this.throttleTimer) {
-      if (this.throttleTimer) {
-        clearTimeout(this.throttleTimer);
-        this.throttleTimer = null;
-      }
-      this.pendingActivity = void 0;
+    if (this.throttleMs === 0 || elapsed >= this.throttleMs && !this.throttleTimer) {
       this.lastUpdateTime = now;
       this.sendPresenceToDiscord(activity).catch(() => {
       });
@@ -32191,6 +33463,7 @@ var RpcDaemon = class {
           });
         }
       }, delay);
+      this.throttleTimer.unref();
     }
   }
   /**
@@ -32201,9 +33474,12 @@ var RpcDaemon = class {
       await this.connectDiscord();
       if (!this._isConnected) return;
     }
+    const signature = this.computeSignature(activity);
+    if (this._isConnected && signature === this.lastSentSignature) {
+      return;
+    }
     try {
       if (activity === null) {
-        this.lastSentActivity = null;
         if (this.rpcClient.user?.clearActivity) {
           await this.rpcClient.user.clearActivity();
         }
@@ -32220,52 +33496,60 @@ var RpcDaemon = class {
         if (activity.buttons && activity.buttons.length > 0) {
           presencePayload.buttons = activity.buttons;
         }
+        if (activity.party) {
+          presencePayload.partyId = activity.party.id;
+          presencePayload.partySize = activity.party.size[0];
+          presencePayload.partyMax = activity.party.size[1];
+        }
         await this.rpcClient.user.setActivity(presencePayload);
-        this.lastSentActivity = activity;
       }
+      this.lastUpdateTime = Date.now();
+      this.lastSentSignature = signature;
     } catch {
       this._isConnected = false;
+      this.lastSentSignature = void 0;
+      this.scheduleReconnect();
     }
   }
-  /**
-   * Background reconnect loop periodically checks Discord availability if disconnected.
-   */
-  startReconnectLoop() {
-    this.stopReconnectLoop();
-    this.reconnectTimer = setInterval(async () => {
+  resetWatchdogTimer(status) {
+    this.clearWatchdogTimer();
+    if (this.isStopping) return;
+    const timeoutMs = status === "IDLE" /* IDLE */ || status === "STOPPED" /* STOPPED */ ? this.watchdogMs : this.activeWatchdogMs;
+    this.watchdogTimer = setTimeout(async () => {
+      this.watchdogTimer = null;
       if (this.isStopping) return;
-      if (!this._isConnected) {
-        await this.connectDiscord();
-        if (this._isConnected) {
-          const activityToRestore = this.lastSentActivity ?? this.pendingActivity;
-          if (activityToRestore) {
-            await this.sendPresenceToDiscord(activityToRestore);
-          }
-        }
+      try {
+        await this.stop();
+      } catch {
       }
-    }, 5e3);
-    if (this.reconnectTimer && typeof this.reconnectTimer.unref === "function") {
-      this.reconnectTimer.unref();
-    }
+      try {
+        this.onWatchdogExit?.();
+      } catch {
+      }
+    }, timeoutMs);
+    this.watchdogTimer.unref();
   }
-  stopReconnectLoop() {
-    if (this.reconnectTimer) {
-      clearInterval(this.reconnectTimer);
-      this.reconnectTimer = null;
+  clearWatchdogTimer() {
+    if (this.watchdogTimer) {
+      clearTimeout(this.watchdogTimer);
+      this.watchdogTimer = null;
     }
   }
   resetIdleTimer() {
     this.clearIdleTimer();
-    const ms = Math.max(10, (this.config.idleTimeoutSeconds ?? 300) * 1e3);
+    const timeoutSeconds = this.stateMachine.getActiveIdleTimeoutSeconds();
+    const ms = Math.max(10, (timeoutSeconds ?? 300) * 1e3);
     this.idleTimer = setTimeout(() => {
       try {
         const idleActivity = this.stateMachine.handleIdleTimeout();
         if (idleActivity) {
           this.schedulePresenceUpdate(idleActivity);
         }
+        this.resetWatchdogTimer(this.stateMachine.getCurrentStatus());
       } catch {
       }
     }, ms);
+    this.idleTimer.unref();
   }
   clearIdleTimer() {
     if (this.idleTimer) {
@@ -32280,13 +33564,47 @@ var RpcDaemon = class {
     }
     this.pendingActivity = void 0;
   }
+  clearSubagentReaperTimer() {
+    if (this.subagentReaperTimer) {
+      clearTimeout(this.subagentReaperTimer);
+      this.subagentReaperTimer = null;
+    }
+  }
+  resetSubagentReaperTimer() {
+    this.clearSubagentReaperTimer();
+    if (this.isStopping) return;
+    const nextExpiryMs = this.stateMachine.getNextSubagentExpiryMs();
+    if (nextExpiryMs === null) return;
+    const delay = Math.min(nextExpiryMs, 2147483647);
+    this.subagentReaperTimer = setTimeout(() => {
+      this.subagentReaperTimer = null;
+      if (this.isStopping) return;
+      try {
+        const { prunedCount, status, activity } = this.stateMachine.reapStaleSubagents();
+        if (prunedCount > 0) {
+          this.syncLifecycleTimers(status);
+          this.schedulePresenceUpdate(activity);
+        }
+      } catch {
+      } finally {
+        this.resetSubagentReaperTimer();
+      }
+    }, delay);
+    this.subagentReaperTimer.unref();
+  }
 };
 var isDirectRun = Boolean(
   process.argv[1] && (process.argv[1].endsWith("daemon.js") || process.argv[1].endsWith("daemon.ts")) && !process.argv[1].includes("test")
 );
 if (isDirectRun) {
-  const config = resolveConfig();
-  const daemon = new RpcDaemon(config);
+  const loaded = loadDaemonConfig();
+  const daemon = new RpcDaemon(loaded.config, {
+    watchdogMs: loaded.watchdogMs,
+    subagentTtlMs: loaded.subagentTtlMs,
+    env: process.env,
+    globalConfig: loaded.globalConfig,
+    onWatchdogExit: () => process.exit(0)
+  });
   daemon.start().catch((err) => {
     console.error("Failed to start RPC daemon:", err);
     process.exit(1);

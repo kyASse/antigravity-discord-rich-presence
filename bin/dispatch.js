@@ -61,6 +61,11 @@ function sendIpcMessage(payload, timeoutMs = 1e3, socketPath) {
   });
 }
 
+// src/types.ts
+function encodeInitialPayload(payload) {
+  return Buffer.from(JSON.stringify(payload), "utf-8").toString("base64");
+}
+
 // src/dispatch.ts
 var __filename = fileURLToPath(import.meta.url);
 var __dirname = path.dirname(__filename);
@@ -168,13 +173,18 @@ function resolveDaemonScript(env = process.env) {
   }
   return { execPath: process.execPath, args: [binDaemon] };
 }
-function spawnDaemon(env = process.env) {
+function spawnDaemon(env = process.env, initialPayload) {
   try {
     const { execPath, args } = resolveDaemonScript(env);
+    const childEnv = {
+      ...process.env,
+      ...env,
+      ...initialPayload ? { AGY_INITIAL_PAYLOAD: encodeInitialPayload(initialPayload) } : {}
+    };
     const child = child_process.spawn(execPath, args, {
       detached: true,
       stdio: "ignore",
-      env: { ...process.env, ...env }
+      env: childEnv
     });
     child.unref();
     return child;
@@ -182,7 +192,7 @@ function spawnDaemon(env = process.env) {
     return null;
   }
 }
-function readStdinSafely(timeoutMs = 200) {
+function readStdinSafely(timeoutMs = 40) {
   if (process.stdin.isTTY) {
     return Promise.resolve("");
   }
@@ -227,13 +237,11 @@ async function runDispatch(argv, env = process.env, stdinInput) {
     cwd: cliPayload.cwd || stdinPayload.cwd || process.cwd()
   };
   const targetSocket = env.AGY_IPC_PATH || env.AGY_DISCORD_RPC_PIPE || getIpcAddress();
-  const delivered = await sendIpcMessage(payload, 250, targetSocket);
+  const delivered = await sendIpcMessage(payload, 50, targetSocket);
   if (!delivered) {
     const autoSpawnAllowed = env.AGY_AUTO_SPAWN !== "false" && process.env.AGY_AUTO_SPAWN !== "false";
     if (autoSpawnAllowed) {
-      spawnDaemon(env);
-      await new Promise((r) => setTimeout(r, 200));
-      await sendIpcMessage(payload, 250, targetSocket);
+      spawnDaemon(env, payload);
     }
   }
   if (event === "PreToolUse") {

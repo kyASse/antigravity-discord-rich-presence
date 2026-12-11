@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { sendIpcMessage, getIpcAddress } from "./ipc.js";
-import type { HookPayload } from "./types.js";
+import { type HookPayload, encodeInitialPayload } from "./types.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -153,13 +153,21 @@ export function resolveDaemonScript(env: NodeJS.ProcessEnv = process.env): { exe
 /**
  * Spawns the background RPC daemon detached so it runs independently.
  */
-export function spawnDaemon(env: NodeJS.ProcessEnv = process.env): child_process.ChildProcess | null {
+export function spawnDaemon(
+    env: NodeJS.ProcessEnv = process.env,
+    initialPayload?: HookPayload
+): child_process.ChildProcess | null {
     try {
         const { execPath, args } = resolveDaemonScript(env);
+        const childEnv = {
+            ...process.env,
+            ...env,
+            ...(initialPayload ? { AGY_INITIAL_PAYLOAD: encodeInitialPayload(initialPayload) } : {})
+        };
         const child = child_process.spawn(execPath, args, {
             detached: true,
             stdio: "ignore",
-            env: { ...process.env, ...env }
+            env: childEnv
         });
         child.unref();
         return child;
@@ -169,9 +177,9 @@ export function spawnDaemon(env: NodeJS.ProcessEnv = process.env): child_process
 }
 
 /**
- * Safely reads STDIN within a defensive timeout without blocking indefinitely.
+ * Safely reads STDIN within a tight timeout without blocking.
  */
-export function readStdinSafely(timeoutMs: number = 200): Promise<string> {
+export function readStdinSafely(timeoutMs: number = 40): Promise<string> {
     if (process.stdin.isTTY) {
         return Promise.resolve("");
     }
@@ -238,17 +246,14 @@ export async function runDispatch(
 
     const targetSocket = env.AGY_IPC_PATH || env.AGY_DISCORD_RPC_PIPE || getIpcAddress();
 
-    // Fast 250ms IPC delivery to reliably communicate across local named pipes
-    const delivered = await sendIpcMessage(payload, 250, targetSocket);
+    // Fast 50ms IPC delivery to avoid stalling Antigravity
+    const delivered = await sendIpcMessage(payload, 50, targetSocket);
 
     // If unreachable (or on SessionStart if daemon is not running), auto-spawn background daemon
     if (!delivered) {
         const autoSpawnAllowed = env.AGY_AUTO_SPAWN !== "false" && process.env.AGY_AUTO_SPAWN !== "false";
         if (autoSpawnAllowed) {
-            spawnDaemon(env);
-            // Brief wait for daemon socket initialization to deliver the initial event
-            await new Promise((r) => setTimeout(r, 200));
-            await sendIpcMessage(payload, 250, targetSocket);
+            spawnDaemon(env, payload);
         }
     }
 

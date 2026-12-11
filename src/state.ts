@@ -2,15 +2,57 @@ import path from "node:path";
 import {
     PresenceStatus,
     DEFAULT_CONFIG,
+    DEFAULT_SUBAGENT_TTL_MS,
+    resolveEffectivePrivacyProfile,
+    type CompletedTurnSummary,
     type HookPayload,
     type PresenceActivity,
-    type PluginConfig
+    type PluginConfig,
+    type PrivacyProfile
 } from "./types.js";
-import { mapToolToAction } from "./sanitizer.js";
-import { getGitInfo, type GitInfo } from "./git.js";
+import {
+    getWorkspaceConfigPath,
+    loadConfigFile,
+    parseConfigOverridesFromEnv,
+    toPluginOverrides,
+    toWorkspaceOverrides
+} from "./config.js";
+import {
+    isSensitiveFilename,
+    mapToolToAction,
+    truncateRpcText,
+    validateRpcButtonUrl
+} from "./sanitizer.js";
+import { buildBranchUrl, getGitInfo, type GitInfo } from "./git.js";
+import {
+    detectTechStackFromFilePath,
+    detectWorkspaceTechStack,
+    extractToolFilePath,
+    shouldUseTechStackIcons,
+    type TechStackInfo
+} from "./techstack.js";
+
+export const DEFAULT_WORKSPACE_KEY = "__default__";
+
+export function normalizeWorkspaceKey(cwd: string): string {
+    const resolved = path.resolve(cwd);
+    return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
+export interface PresenceStateMachineOptions {
+    subagentTtlMs?: number;
+    now?: () => number;
+    env?: NodeJS.ProcessEnv;
+    globalConfig?: Partial<PluginConfig>;
+    enableWorkspaceConfig?: boolean;
+    configCacheTtlMs?: number;
+    techStackCacheTtlMs?: number;
+    onTurnCompleted?: (summary: CompletedTurnSummary) => void;
+}
 
 interface SessionState {
     conversationId: string;
+    workspaceKey: string;
     isSubagent: boolean;
     status: PresenceStatus;
     toolName?: string;
@@ -18,128 +60,373 @@ interface SessionState {
     updatedAt: number;
 }
 
+interface WorkspaceContext {
+    key: string;
+    cwd: string;
+    gitInfo?: GitInfo;
+    lastGitFetchTime: number;
+    workspaceOverrides?: Partial<PluginConfig>;
+    lastConfigFetchTime: number;
+    workspaceTechStack?: TechStackInfo;
+    lastTechStackFetchTime: number;
+    startTimestamp?: number;
+    peakActiveAgents: number;
+    turnStartedAt?: number;
+    turnToolCount: number;
+    turnPeakAgents: number;
+    updatedAt: number;
+}
+
+const STATUS_PRIORITY: Record<PresenceStatus, number> = {
+    [PresenceStatus.EXECUTING_TOOL]: 4,
+    [PresenceStatus.THINKING]: 3,
+    [PresenceStatus.WAITING_REVIEW]: 2,
+    [PresenceStatus.IDLE]: 1,
+    [PresenceStatus.STOPPED]: 0
+};
+
 /**
- * Manages agent lifecycle presence states, subagent arbitration,
+ * Manages agent lifecycle presence states, workspace isolation, subagent arbitration,
  * idle timeouts, and Discord Rich Presence formatting.
  */
 export class PresenceStateMachine {
     public readonly config: PluginConfig;
+    private readonly baseConfig: PluginConfig;
+    private readonly envOverrides: Partial<PluginConfig>;
+    private readonly enableWorkspaceConfig: boolean;
+    private readonly configCacheTtlMs: number;
+    private readonly techStackCacheTtlMs: number;
+    private readonly subagentTtlMs: number;
+    private readonly now: () => number;
+    private readonly onTurnCompleted?: (summary: CompletedTurnSummary) => void;
     private readonly sessions = new Map<string, SessionState>();
-    private startTimestamp?: number;
-    private cwd?: string;
-    private gitInfo?: GitInfo;
-    private lastGitCwd?: string;
-    private lastGitFetchTime: number = 0;
+    private readonly workspaces = new Map<string, WorkspaceContext>();
 
     private readonly largeImageKey = "antigravity";
     private readonly largeImageText = "Antigravity";
 
-    constructor(config: PluginConfig = DEFAULT_CONFIG) {
-        this.config = config;
+    constructor(config: PluginConfig = DEFAULT_CONFIG, options: PresenceStateMachineOptions = {}) {
+        this.baseConfig = options.globalConfig
+            ? { ...DEFAULT_CONFIG, clientId: config.clientId, ...options.globalConfig }
+            : config;
+        this.envOverrides = options.env
+            ? toPluginOverrides(parseConfigOverridesFromEnv(options.env))
+            : {};
+        this.config = (options.globalConfig || options.env)
+            ? { ...this.baseConfig, ...this.envOverrides }
+            : config;
+        this.enableWorkspaceConfig = options.enableWorkspaceConfig ?? true;
+        this.configCacheTtlMs = options.configCacheTtlMs ?? 5000;
+        this.techStackCacheTtlMs = options.techStackCacheTtlMs ?? 30_000;
+        this.subagentTtlMs = options.subagentTtlMs ?? DEFAULT_SUBAGENT_TTL_MS;
+        this.now = options.now ?? (() => Date.now());
+        this.onTurnCompleted = options.onTurnCompleted;
     }
 
-    /**
-     * Determines the overall presence status across all tracked sessions based on precedence:
-     * EXECUTING_TOOL > THINKING > WAITING_REVIEW > IDLE > STOPPED
-     * Stale sessions (>2 minutes inactive without updates) in THINKING/EXECUTING_TOOL
-     * are demoted to WAITING_REVIEW so they do not block state progression.
-     */
-    public getCurrentStatus(now: number = Date.now()): PresenceStatus {
-        let hasExecutingTool = false;
-        let hasThinking = false;
-        let hasWaitingReview = false;
-        let hasIdle = false;
-
-        const STALE_THRESHOLD_MS = 30_000; // 30 seconds
+    private getWorkspaceStatus(workspaceKey: string): PresenceStatus {
+        let bestStatus = PresenceStatus.STOPPED;
+        let bestPriority = STATUS_PRIORITY[PresenceStatus.STOPPED];
 
         for (const session of this.sessions.values()) {
-            if (
-                (session.status === PresenceStatus.EXECUTING_TOOL || session.status === PresenceStatus.THINKING) &&
-                now - session.updatedAt > STALE_THRESHOLD_MS
-            ) {
-                session.status = PresenceStatus.WAITING_REVIEW;
-                session.toolName = undefined;
-                session.toolArgs = undefined;
-            }
-
-            switch (session.status) {
-                case PresenceStatus.EXECUTING_TOOL:
-                    hasExecutingTool = true;
-                    break;
-                case PresenceStatus.THINKING:
-                    hasThinking = true;
-                    break;
-                case PresenceStatus.WAITING_REVIEW:
-                    hasWaitingReview = true;
-                    break;
-                case PresenceStatus.IDLE:
-                    hasIdle = true;
-                    break;
+            if (session.workspaceKey !== workspaceKey) continue;
+            const priority = STATUS_PRIORITY[session.status];
+            if (priority > bestPriority) {
+                bestPriority = priority;
+                bestStatus = session.status;
             }
         }
 
-        if (hasExecutingTool) return PresenceStatus.EXECUTING_TOOL;
-        if (hasThinking) return PresenceStatus.THINKING;
-        if (hasWaitingReview) return PresenceStatus.WAITING_REVIEW;
-        if (hasIdle) return PresenceStatus.IDLE;
-        return PresenceStatus.STOPPED;
+        return bestStatus;
+    }
+
+    private hasActiveNonSubagentSession(workspaceKey: string): boolean {
+        for (const session of this.sessions.values()) {
+            if (
+                session.workspaceKey === workspaceKey &&
+                !session.isSubagent &&
+                session.status !== PresenceStatus.STOPPED
+            ) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
-     * Returns the count of currently active subagents (actively thinking or running tools).
+     * Selects the active workspace with highest status precedence,
+     * tie-broken by most recent workspace update timestamp.
+     * Skips DEFAULT_WORKSPACE_KEY when a non-default workspace is active and
+     * DEFAULT_WORKSPACE_KEY has no active primary (non-subagent) session.
      */
-    public getActiveSubagentsCount(now: number = Date.now()): number {
+    private getWinningWorkspace(): { workspace: WorkspaceContext; status: PresenceStatus } | null {
+        let hasActiveNonDefault = false;
+        for (const workspace of this.workspaces.values()) {
+            if (
+                workspace.key !== DEFAULT_WORKSPACE_KEY &&
+                this.getWorkspaceStatus(workspace.key) !== PresenceStatus.STOPPED
+            ) {
+                hasActiveNonDefault = true;
+                break;
+            }
+        }
+
+        const skipDefaultWorkspace =
+            hasActiveNonDefault && !this.hasActiveNonSubagentSession(DEFAULT_WORKSPACE_KEY);
+
+        let bestWorkspace: WorkspaceContext | null = null;
+        let bestStatus = PresenceStatus.STOPPED;
+        let bestPriority = STATUS_PRIORITY[PresenceStatus.STOPPED];
+        let bestUpdatedAt = -1;
+
+        for (const workspace of this.workspaces.values()) {
+            if (workspace.key === DEFAULT_WORKSPACE_KEY && skipDefaultWorkspace) continue;
+
+            const status = this.getWorkspaceStatus(workspace.key);
+            if (status === PresenceStatus.STOPPED) continue;
+
+            const priority = STATUS_PRIORITY[status];
+            if (
+                priority > bestPriority ||
+                (priority === bestPriority && workspace.updatedAt >= bestUpdatedAt)
+            ) {
+                bestWorkspace = workspace;
+                bestStatus = status;
+                bestPriority = priority;
+                bestUpdatedAt = workspace.updatedAt;
+            }
+        }
+
+        if (!bestWorkspace) {
+            return null;
+        }
+
+        return { workspace: bestWorkspace, status: bestStatus };
+    }
+
+    /**
+     * Prunes orphaned subagent sessions whose last activity exceeded subagentTtlMs.
+     * Resets workspace timer/peak metrics if pruning leaves a workspace STOPPED.
+     */
+    public pruneStaleSubagents(now: number = this.now()): number {
+        let prunedCount = 0;
+        const affectedWorkspaces = new Set<string>();
+
+        for (const [id, session] of this.sessions.entries()) {
+            if (session.isSubagent && now - session.updatedAt >= this.subagentTtlMs) {
+                this.sessions.delete(id);
+                affectedWorkspaces.add(session.workspaceKey);
+                prunedCount++;
+            }
+        }
+
+        for (const workspaceKey of affectedWorkspaces) {
+            const ws = this.workspaces.get(workspaceKey);
+            if (ws) {
+                this.syncWorkspaceLifecycle(ws, now);
+            }
+        }
+
+        return prunedCount;
+    }
+
+    private resetTurnMetrics(ws: WorkspaceContext): void {
+        ws.turnStartedAt = undefined;
+        ws.turnToolCount = 0;
+        ws.turnPeakAgents = 0;
+    }
+
+    private ensureTurnStarted(ws: WorkspaceContext, now: number): void {
+        if (ws.turnStartedAt === undefined) {
+            ws.turnStartedAt = now;
+            ws.turnToolCount = 0;
+            ws.turnPeakAgents = 0;
+        }
+    }
+
+    private syncWorkspaceLifecycle(ws: WorkspaceContext, now: number = this.now()): void {
+        const wsStatus = this.getWorkspaceStatus(ws.key);
+        if (wsStatus === PresenceStatus.STOPPED) {
+            ws.startTimestamp = undefined;
+            ws.peakActiveAgents = 0;
+            this.resetTurnMetrics(ws);
+            return;
+        }
+
+        if (
+            this.countActiveSubagents(ws.key) === 0 ||
+            (wsStatus !== PresenceStatus.THINKING && wsStatus !== PresenceStatus.EXECUTING_TOOL)
+        ) {
+            ws.peakActiveAgents = 0;
+        }
+
+        if (wsStatus === PresenceStatus.WAITING_REVIEW && ws.turnStartedAt !== undefined) {
+            const durationSeconds = Math.max(0, Math.floor((now - ws.turnStartedAt) / 1000));
+            const toolCalls = ws.turnToolCount;
+            const peakAgents = ws.turnPeakAgents;
+
+            this.resetTurnMetrics(ws);
+
+            if (!this.onTurnCompleted) {
+                return;
+            }
+
+            const effectiveConfig = this.getEffectiveConfig(ws, now);
+            const minSeconds = effectiveConfig.notifyMinSeconds ?? DEFAULT_CONFIG.notifyMinSeconds ?? 180;
+
+            if (durationSeconds >= minSeconds) {
+                const privacyProfile = resolveEffectivePrivacyProfile(effectiveConfig);
+                const summary: CompletedTurnSummary = {
+                    workspaceKey: ws.key,
+                    privacyProfile,
+                    durationSeconds,
+                    toolCalls,
+                    peakAgents,
+                    completedAt: now,
+                    webhookUrl: effectiveConfig.webhookUrl
+                };
+
+                if (privacyProfile !== "stealth") {
+                    summary.repoName =
+                        ws.gitInfo?.repoName || (ws.cwd ? path.basename(ws.cwd) : undefined);
+                    summary.branch = ws.gitInfo?.branch;
+                    summary.repoUrl = this.resolveRepoButtonUrl(ws, effectiveConfig)?.url;
+                }
+
+                try {
+                    this.onTurnCompleted(summary);
+                } catch {
+                    // Ignore listener errors so state transitions and RPC updates remain resilient
+                }
+            }
+        }
+    }
+
+    /**
+     * Returns milliseconds until the next active subagent expires, or null if none exist.
+     */
+    public getNextSubagentExpiryMs(now: number = this.now()): number | null {
+        let minRemaining: number | null = null;
+
+        for (const session of this.sessions.values()) {
+            if (!session.isSubagent) continue;
+            const remaining = Math.max(1, this.subagentTtlMs - (now - session.updatedAt));
+            if (minRemaining === null || remaining < minRemaining) {
+                minRemaining = remaining;
+            }
+        }
+
+        return minRemaining;
+    }
+
+    /**
+     * Determines the overall presence status across all tracked workspaces based on precedence:
+     * EXECUTING_TOOL > THINKING > WAITING_REVIEW > IDLE > STOPPED
+     */
+    public getCurrentStatus(): PresenceStatus {
+        this.pruneStaleSubagents(this.now());
+        return this.getWinningWorkspace()?.status ?? PresenceStatus.STOPPED;
+    }
+
+    private countActiveSubagents(workspaceKey?: string): number {
         let count = 0;
-        const STALE_THRESHOLD_MS = 120_000;
         for (const session of this.sessions.values()) {
             if (
                 session.isSubagent &&
-                now - session.updatedAt <= STALE_THRESHOLD_MS &&
                 (session.status === PresenceStatus.THINKING ||
                     session.status === PresenceStatus.EXECUTING_TOOL)
             ) {
-                count++;
+                if (
+                    workspaceKey === undefined ||
+                    session.workspaceKey === workspaceKey ||
+                    (workspaceKey !== DEFAULT_WORKSPACE_KEY &&
+                        session.workspaceKey === DEFAULT_WORKSPACE_KEY)
+                ) {
+                    count++;
+                }
             }
         }
         return count;
     }
 
     /**
-     * Handles incoming Antigravity lifecycle hooks, updates session registry,
-     * performs subagent arbitration, and generates updated presence activity.
+     * Returns the count of currently active subagents (actively thinking or running tools).
+     * When workspaceKey is provided, scopes to that workspace (plus unassigned default subagents).
+     */
+    public getActiveSubagentsCount(workspaceKey?: string): number {
+        this.pruneStaleSubagents(this.now());
+        return this.countActiveSubagents(workspaceKey);
+    }
+
+    /**
+     * Handles incoming Antigravity lifecycle hooks, updates workspace and session registries,
+     * performs workspace and subagent arbitration, and generates updated presence activity.
      */
     public async handleHook(payload: HookPayload): Promise<PresenceActivity | null> {
         const convId = payload.conversationId || "default";
-        const now = Date.now();
-
-        if (payload.cwd) {
-            this.cwd = payload.cwd;
-        }
-        if (!this.cwd) {
-            this.cwd = process.cwd();
-        }
-
-        // Cache git metadata for 5 seconds per working directory
-        if (!this.gitInfo || this.cwd !== this.lastGitCwd || now - this.lastGitFetchTime > 5000) {
-            try {
-                this.gitInfo = await getGitInfo(this.cwd);
-            } catch {
-                this.gitInfo = {};
-            }
-            this.lastGitCwd = this.cwd;
-            this.lastGitFetchTime = now;
-        }
+        const now = this.now();
+        this.pruneStaleSubagents(now);
 
         let session = this.sessions.get(convId);
+        const trimmedCwd = payload.cwd?.trim();
+        let resolvedCwd: string | undefined;
+        let targetWorkspaceKey: string;
+
+        if (trimmedCwd) {
+            resolvedCwd = path.resolve(trimmedCwd);
+            targetWorkspaceKey = normalizeWorkspaceKey(resolvedCwd);
+        } else if (session) {
+            targetWorkspaceKey = session.workspaceKey;
+        } else {
+            targetWorkspaceKey = DEFAULT_WORKSPACE_KEY;
+        }
+
+        let workspace = this.workspaces.get(targetWorkspaceKey);
+        if (!workspace) {
+            workspace = {
+                key: targetWorkspaceKey,
+                cwd: resolvedCwd ?? process.cwd(),
+                lastGitFetchTime: 0,
+                lastConfigFetchTime: 0,
+                lastTechStackFetchTime: 0,
+                peakActiveAgents: 0,
+                turnToolCount: 0,
+                turnPeakAgents: 0,
+                updatedAt: now
+            };
+            this.workspaces.set(targetWorkspaceKey, workspace);
+        } else {
+            if (resolvedCwd) {
+                workspace.cwd = resolvedCwd;
+            }
+            workspace.updatedAt = now;
+        }
+
+        // Cache git metadata for 5 seconds per workspace independently
+        if (!workspace.gitInfo || now - workspace.lastGitFetchTime > 5000) {
+            try {
+                workspace.gitInfo = await getGitInfo(workspace.cwd);
+            } catch {
+                workspace.gitInfo = {};
+            }
+            workspace.lastGitFetchTime = now;
+        }
+
+        session = this.sessions.get(convId);
+        if (!trimmedCwd && session) {
+            targetWorkspaceKey = session.workspaceKey;
+            workspace = this.workspaces.get(targetWorkspaceKey) ?? workspace;
+        }
         if (!session) {
             session = {
                 conversationId: convId,
+                workspaceKey: targetWorkspaceKey,
                 isSubagent: payload.isSubagent ?? false,
                 status: PresenceStatus.STOPPED,
                 updatedAt: now
             };
             this.sessions.set(convId, session);
         } else {
+            session.workspaceKey = targetWorkspaceKey;
             if (payload.isSubagent !== undefined) {
                 session.isSubagent = payload.isSubagent;
             }
@@ -147,14 +434,24 @@ export class PresenceStateMachine {
         session.updatedAt = now;
 
         switch (payload.event) {
-            case "SessionStart":
+            case "SessionStart": {
+                session.status = PresenceStatus.THINKING;
+                session.toolName = undefined;
+                session.toolArgs = undefined;
+                if (!workspace.startTimestamp) {
+                    workspace.startTimestamp = now;
+                }
+                break;
+            }
+
             case "PreInvocation": {
                 session.status = PresenceStatus.THINKING;
                 session.toolName = undefined;
                 session.toolArgs = undefined;
-                if (!this.startTimestamp) {
-                    this.startTimestamp = now;
+                if (!workspace.startTimestamp) {
+                    workspace.startTimestamp = now;
                 }
+                this.ensureTurnStarted(workspace, now);
                 break;
             }
 
@@ -162,9 +459,11 @@ export class PresenceStateMachine {
                 session.status = PresenceStatus.EXECUTING_TOOL;
                 session.toolName = payload.toolName;
                 session.toolArgs = payload.toolArgs;
-                if (!this.startTimestamp) {
-                    this.startTimestamp = now;
+                if (!workspace.startTimestamp) {
+                    workspace.startTimestamp = now;
                 }
+                this.ensureTurnStarted(workspace, now);
+                workspace.turnToolCount += 1;
                 break;
             }
 
@@ -176,46 +475,35 @@ export class PresenceStateMachine {
             }
 
             case "PostInvocation": {
-                if (session.isSubagent) {
-                    session.status = PresenceStatus.STOPPED;
-                } else {
-                    session.status = PresenceStatus.WAITING_REVIEW;
+                if (session.status !== PresenceStatus.EXECUTING_TOOL) {
+                    if (session.isSubagent) {
+                        session.status = PresenceStatus.STOPPED;
+                    } else {
+                        session.status = PresenceStatus.WAITING_REVIEW;
+                    }
                 }
-                session.toolName = undefined;
-                session.toolArgs = undefined;
                 break;
             }
 
             case "Stop": {
-                if (payload.terminationReason === "USER_CANCELED") {
-                    // Explicit user cancellation or termination -> clear presence
-                    if (!session.isSubagent) {
-                        for (const s of this.sessions.values()) {
-                            s.status = PresenceStatus.STOPPED;
-                            s.toolName = undefined;
-                            s.toolArgs = undefined;
-                        }
-                    } else {
-                        session.status = PresenceStatus.STOPPED;
-                        session.toolName = undefined;
-                        session.toolArgs = undefined;
-                    }
-                } else {
-                    // Normal completion (NO_TOOL_CALL, omitted reason, MAX_INVOCATIONS, etc.)
+                if (payload.terminationReason === "NO_TOOL_CALL") {
                     if (session.isSubagent) {
                         // Subagent completes its autonomous turn
                         session.status = PresenceStatus.STOPPED;
-                        session.toolName = undefined;
-                        session.toolArgs = undefined;
                     } else {
-                        // Normal primary agent turn end -> all primary sessions wait for review
+                        // Normal primary agent turn end -> waiting for user review
+                        session.status = PresenceStatus.WAITING_REVIEW;
+                    }
+                } else {
+                    // Explicit cancellation or abnormal session termination scoped to workspace
+                    if (!session.isSubagent) {
                         for (const s of this.sessions.values()) {
-                            if (!s.isSubagent) {
-                                s.status = PresenceStatus.WAITING_REVIEW;
-                                s.toolName = undefined;
-                                s.toolArgs = undefined;
+                            if (s.workspaceKey === targetWorkspaceKey) {
+                                s.status = PresenceStatus.STOPPED;
                             }
                         }
+                    } else {
+                        session.status = PresenceStatus.STOPPED;
                     }
                 }
                 break;
@@ -223,7 +511,9 @@ export class PresenceStateMachine {
 
             case "SessionEnd": {
                 for (const s of this.sessions.values()) {
-                    s.status = PresenceStatus.STOPPED;
+                    if (s.workspaceKey === targetWorkspaceKey) {
+                        s.status = PresenceStatus.STOPPED;
+                    }
                 }
                 break;
             }
@@ -237,19 +527,53 @@ export class PresenceStateMachine {
             this.sessions.delete(convId);
         }
 
-        const currentStatus = this.getCurrentStatus();
-        if (currentStatus === PresenceStatus.STOPPED) {
-            this.startTimestamp = undefined;
-            return null;
+        if (
+            payload.event === "SessionEnd" ||
+            (payload.event === "Stop" && payload.terminationReason !== "NO_TOOL_CALL" && !session.isSubagent)
+        ) {
+            for (const [id, s] of this.sessions.entries()) {
+                if (
+                    s.workspaceKey === targetWorkspaceKey &&
+                    s.isSubagent &&
+                    s.status === PresenceStatus.STOPPED
+                ) {
+                    this.sessions.delete(id);
+                }
+            }
         }
 
-        return this.buildActivity(currentStatus);
+        for (const ws of this.workspaces.values()) {
+            const wsStatus = this.getWorkspaceStatus(ws.key);
+            if (
+                ws.turnStartedAt !== undefined &&
+                (wsStatus === PresenceStatus.THINKING || wsStatus === PresenceStatus.EXECUTING_TOOL)
+            ) {
+                let activePrimaryCount = 0;
+                for (const s of this.sessions.values()) {
+                    if (
+                        s.workspaceKey === ws.key &&
+                        !s.isSubagent &&
+                        (s.status === PresenceStatus.THINKING || s.status === PresenceStatus.EXECUTING_TOOL)
+                    ) {
+                        activePrimaryCount++;
+                        break;
+                    }
+                }
+                const activeAgentsInWs = (activePrimaryCount > 0 ? 1 : 0) + this.countActiveSubagents(ws.key);
+                ws.turnPeakAgents = Math.max(ws.turnPeakAgents, activeAgentsInWs);
+            }
+            this.syncWorkspaceLifecycle(ws, now);
+        }
+
+        return this.buildActivity();
     }
 
     /**
      * Handles 5-minute inactivity timeout, transitioning WAITING_REVIEW sessions to IDLE.
      */
     public handleIdleTimeout(): PresenceActivity | null {
+        const now = this.now();
+        this.pruneStaleSubagents(now);
         const current = this.getCurrentStatus();
         if (current === PresenceStatus.WAITING_REVIEW) {
             for (const session of this.sessions.values()) {
@@ -257,11 +581,11 @@ export class PresenceStateMachine {
                     session.status = PresenceStatus.IDLE;
                 }
             }
-            return this.buildActivity(PresenceStatus.IDLE);
+            return this.buildActivity();
         }
 
         if (current === PresenceStatus.IDLE) {
-            return this.buildActivity(PresenceStatus.IDLE);
+            return this.buildActivity();
         }
 
         if (current === PresenceStatus.STOPPED) {
@@ -269,16 +593,19 @@ export class PresenceStateMachine {
         }
 
         // Active tool execution or thinking does not transition to IDLE
-        return this.buildActivity(current);
+        return this.buildActivity();
     }
 
     /**
-     * Finds the session currently executing a tool, preferring the most recent.
+     * Finds the session currently executing a tool in the given workspace, preferring the most recent.
      */
-    private getExecutingSession(): SessionState | undefined {
+    private getExecutingSession(workspaceKey: string): SessionState | undefined {
         let latest: SessionState | undefined;
         for (const session of this.sessions.values()) {
-            if (session.status === PresenceStatus.EXECUTING_TOOL) {
+            if (
+                session.workspaceKey === workspaceKey &&
+                session.status === PresenceStatus.EXECUTING_TOOL
+            ) {
                 if (!latest || session.updatedAt >= latest.updatedAt) {
                     latest = session;
                 }
@@ -288,58 +615,299 @@ export class PresenceStateMachine {
     }
 
     /**
-     * Formats repository action buttons for Discord Rich Presence.
+     * Prunes stale subagents once and returns the prune count along with the resulting status and activity.
      */
-    private getButtons(): Array<{ label: string; url: string }> | undefined {
-        if (this.config.showRepoButton && !this.config.privacyMode && this.gitInfo?.remoteUrl) {
-            return [{ label: "View Repository", url: this.gitInfo.remoteUrl }];
+    public reapStaleSubagents(): {
+        prunedCount: number;
+        status: PresenceStatus;
+        activity: PresenceActivity | null;
+    } {
+        const prunedCount = this.pruneStaleSubagents(this.now());
+        const winning = this.getWinningWorkspace();
+        if (!winning) {
+            return { prunedCount, status: PresenceStatus.STOPPED, activity: null };
         }
-        return undefined;
+        return {
+            prunedCount,
+            status: winning.status,
+            activity: this.buildActivity(winning)
+        };
     }
 
     /**
-     * Formats the Discord state string showing project and branch info.
+     * Returns the currently active PresenceActivity payload, or null if stopped.
      */
-    private formatState(status: PresenceStatus): string | undefined {
-        const repoName = this.gitInfo?.repoName || (this.cwd ? path.basename(this.cwd) : undefined);
-        const branch = this.gitInfo?.branch;
+    public getCurrentActivity(): PresenceActivity | null {
+        this.pruneStaleSubagents(this.now());
+        return this.buildActivity();
+    }
 
-        if (status === PresenceStatus.IDLE) {
-            if (repoName) {
-                return `Project: ${repoName}`;
-            }
+    private getEffectiveConfig(workspace: WorkspaceContext, now: number = this.now()): PluginConfig {
+        if (
+            this.enableWorkspaceConfig &&
+            workspace.key !== DEFAULT_WORKSPACE_KEY &&
+            (workspace.workspaceOverrides === undefined ||
+                now - workspace.lastConfigFetchTime > this.configCacheTtlMs)
+        ) {
+            workspace.workspaceOverrides = toWorkspaceOverrides(
+                loadConfigFile(getWorkspaceConfigPath(workspace.cwd))
+            );
+            workspace.lastConfigFetchTime = now;
+        }
+
+        return {
+            ...this.baseConfig,
+            ...(workspace.workspaceOverrides ?? {}),
+            ...this.envOverrides
+        };
+    }
+
+    /**
+     * Returns the effective idleTimeoutSeconds for the currently winning workspace,
+     * falling back to the daemon/base config idleTimeoutSeconds.
+     */
+    public getActiveIdleTimeoutSeconds(): number {
+        const winning = this.getWinningWorkspace();
+        if (!winning) {
+            return this.config.idleTimeoutSeconds;
+        }
+        return this.getEffectiveConfig(winning.workspace).idleTimeoutSeconds;
+    }
+
+    /**
+     * Resolves and caches the workspace manifest tech stack with techStackCacheTtlMs.
+     * Strictly skips DEFAULT_WORKSPACE_KEY so omitted cwd never scans process.cwd().
+     */
+    private getWorkspaceTechStack(
+        workspace: WorkspaceContext,
+        now: number = this.now()
+    ): TechStackInfo | undefined {
+        if (workspace.key === DEFAULT_WORKSPACE_KEY) {
             return undefined;
         }
 
-        if (repoName && branch) {
-            return `Project: ${repoName} (${branch})`;
+        if (
+            workspace.lastTechStackFetchTime === 0 ||
+            now - workspace.lastTechStackFetchTime > this.techStackCacheTtlMs
+        ) {
+            workspace.workspaceTechStack = detectWorkspaceTechStack(workspace.cwd);
+            workspace.lastTechStackFetchTime = now;
         }
-        if (repoName) {
-            return `Project: ${repoName}`;
+
+        return workspace.workspaceTechStack;
+    }
+
+    /**
+     * Resolves the contextual tech stack icon for the current activity while suppressing
+     * both file-level and workspace-manifest detection on sensitive file operations.
+     */
+    private resolveActiveTechStack(
+        workspace: WorkspaceContext,
+        status: PresenceStatus,
+        effectiveConfig: PluginConfig,
+        profile: PrivacyProfile,
+        activeSession: SessionState | undefined,
+        now: number
+    ): { stack?: TechStackInfo; isSensitiveTarget: boolean } {
+        if (profile === "stealth" || !shouldUseTechStackIcons(effectiveConfig, profile)) {
+            return { isSensitiveTarget: false };
         }
-        if (branch) {
-            return `Branch: ${branch}`;
+
+        const slot = effectiveConfig.techStackIconSlot ?? "small";
+
+        if (status === PresenceStatus.EXECUTING_TOOL) {
+            const rawPath = extractToolFilePath(activeSession?.toolArgs);
+            if (rawPath && isSensitiveFilename(rawPath)) {
+                return { isSensitiveTarget: true };
+            }
+            return {
+                stack: detectTechStackFromFilePath(rawPath) ?? this.getWorkspaceTechStack(workspace, now),
+                isSensitiveTarget: false
+            };
         }
+
+        if (
+            slot === "large" &&
+            (status === PresenceStatus.THINKING || status === PresenceStatus.WAITING_REVIEW)
+        ) {
+            return {
+                stack: this.getWorkspaceTechStack(workspace, now),
+                isSensitiveTarget: false
+            };
+        }
+
+        return { isSensitiveTarget: false };
+    }
+
+    /**
+     * Resolves the repository or branch button target for a workspace according to config.
+     */
+    private resolveRepoButtonUrl(
+        workspace: WorkspaceContext,
+        effectiveConfig: PluginConfig
+    ): { label: string; url: string } | undefined {
+        if (!effectiveConfig.showRepoButton || !workspace.gitInfo?.remoteUrl) {
+            return undefined;
+        }
+
+        const showBranchUrl = effectiveConfig.showBranchUrl ?? true;
+        const branchUrl = showBranchUrl
+            ? buildBranchUrl(
+                  workspace.gitInfo.remoteUrl,
+                  workspace.gitInfo.branch,
+                  workspace.gitInfo.hasUpstream
+              )
+            : undefined;
+
+        if (branchUrl) {
+            return { label: "View Branch", url: branchUrl };
+        }
+
+        const rootUrl = validateRpcButtonUrl(workspace.gitInfo.remoteUrl);
+        if (rootUrl) {
+            return { label: "View Repository", url: rootUrl };
+        }
+
         return undefined;
     }
 
     /**
-     * Constructs the full PresenceActivity payload based on current status and active sessions.
+     * Formats repository/branch and optional companion action buttons for Discord Rich Presence.
+     * Enforces valid HTTP/HTTPS URL, max 512 URL length, 2-32 label length, max 2 buttons.
      */
-    private buildActivity(status: PresenceStatus): PresenceActivity | null {
-        if (status === PresenceStatus.STOPPED) {
+    private getButtons(
+        workspace: WorkspaceContext,
+        effectiveConfig: PluginConfig,
+        profile: PrivacyProfile
+    ): Array<{ label: string; url: string }> | undefined {
+        if (profile === "stealth") {
+            return undefined;
+        }
+
+        const buttons: Array<{ label: string; url: string }> = [];
+
+        const repoButton = this.resolveRepoButtonUrl(workspace, effectiveConfig);
+        if (repoButton) {
+            buttons.push(repoButton);
+        }
+
+        const customLabel = truncateRpcText(effectiveConfig.customButtonLabel, 32);
+        const trimmedCustomUrl = effectiveConfig.customButtonUrl?.trim();
+        const customUrl = trimmedCustomUrl ? validateRpcButtonUrl(trimmedCustomUrl) : undefined;
+        if (customLabel && customUrl) {
+            buttons.push({ label: customLabel, url: customUrl });
+        }
+
+        return buttons.length > 0 ? buttons.slice(0, 2) : undefined;
+    }
+
+    /**
+     * Formats the Discord state string showing project and branch info for the winning workspace.
+     * Truncates output to Discord's 128 character limit.
+     */
+    private formatState(workspace: WorkspaceContext, status: PresenceStatus): string | undefined {
+        const repoName = workspace.gitInfo?.repoName || (workspace.cwd ? path.basename(workspace.cwd) : undefined);
+        const branch = workspace.gitInfo?.branch;
+
+        let rawState: string | undefined;
+
+        if (status === PresenceStatus.IDLE) {
+            if (repoName) {
+                rawState = `Project: ${repoName}`;
+            }
+        } else if (repoName && branch) {
+            rawState = `Project: ${repoName} (${branch})`;
+        } else if (repoName) {
+            rawState = `Project: ${repoName}`;
+        } else if (branch) {
+            rawState = `Branch: ${branch}`;
+        }
+
+        return truncateRpcText(rawState, 128);
+    }
+
+    /**
+     * Computes Discord RPC party metrics for an active subagent swarm in the winning workspace.
+     * Resets peakActiveAgents when no subagents are active or the workspace is not actively working.
+     */
+    private buildPartyMetrics(
+        workspace: WorkspaceContext,
+        status: PresenceStatus,
+        subCount: number
+    ): PresenceActivity["party"] {
+        if ((status !== PresenceStatus.THINKING && status !== PresenceStatus.EXECUTING_TOOL) || subCount <= 0) {
+            workspace.peakActiveAgents = 0;
+            return undefined;
+        }
+
+        let activePrimary: SessionState | undefined;
+        let fallbackPrimary: SessionState | undefined;
+
+        for (const session of this.sessions.values()) {
+            if (session.workspaceKey !== workspace.key || session.isSubagent) continue;
+
+            const isActive =
+                session.status === PresenceStatus.THINKING ||
+                session.status === PresenceStatus.EXECUTING_TOOL;
+
+            if (isActive && (!activePrimary || session.updatedAt >= activePrimary.updatedAt)) {
+                activePrimary = session;
+            }
+            if (!fallbackPrimary || session.updatedAt >= fallbackPrimary.updatedAt) {
+                fallbackPrimary = session;
+            }
+        }
+
+        const activeAgents = (activePrimary ? 1 : 0) + subCount;
+        workspace.peakActiveAgents = Math.max(workspace.peakActiveAgents, activeAgents);
+
+        const rawPartyId = activePrimary?.conversationId ?? fallbackPrimary?.conversationId ?? "antigravity-swarm";
+        const partyId = truncateRpcText(rawPartyId, 128) || "antigravity-swarm";
+
+        return {
+            id: partyId,
+            size: [activeAgents, workspace.peakActiveAgents]
+        };
+    }
+
+    /**
+     * Constructs the full PresenceActivity payload for the winning workspace.
+     */
+    private buildActivity(
+        winning: { workspace: WorkspaceContext; status: PresenceStatus } | null = this.getWinningWorkspace()
+    ): PresenceActivity | null {
+        if (!winning) {
             return null;
         }
 
-        if (!this.startTimestamp) {
-            this.startTimestamp = Date.now();
+        const { workspace, status } = winning;
+        const now = this.now();
+        if (!workspace.startTimestamp) {
+            workspace.startTimestamp = now;
         }
 
-        let details: string;
+        const effectiveConfig = this.getEffectiveConfig(workspace, now);
+        const profile = resolveEffectivePrivacyProfile(effectiveConfig);
+
+        if (profile === "stealth") {
+            if (status === PresenceStatus.STOPPED) {
+                return null;
+            }
+            workspace.peakActiveAgents = 0;
+            return {
+                details: "Working in Antigravity",
+                startTimestamp: workspace.startTimestamp,
+                largeImageKey: this.largeImageKey,
+                largeImageText: truncateRpcText(this.largeImageText, 128)
+            };
+        }
+
+        let details: string | undefined;
         let smallImageKey: string;
         let smallImageText: string;
+        let activeSession: SessionState | undefined;
 
-        const subCount = this.getActiveSubagentsCount();
+        const subCount = this.countActiveSubagents(workspace.key);
 
         switch (status) {
             case PresenceStatus.THINKING: {
@@ -351,18 +919,20 @@ export class PresenceStateMachine {
             }
 
             case PresenceStatus.EXECUTING_TOOL: {
-                const activeSession = this.getExecutingSession();
+                activeSession = this.getExecutingSession(workspace.key);
                 const action = mapToolToAction(
                     activeSession?.toolName || "",
                     activeSession?.toolArgs,
-                    this.config.privacyMode
+                    profile
                 );
                 const isExecutingSubagent = activeSession?.isSubagent ?? false;
                 const subSuffix =
                     (!isExecutingSubagent && subCount > 0) || (isExecutingSubagent && subCount > 1)
                         ? ` (${subCount} subagent${subCount > 1 ? "s" : ""} active)`
                         : "";
-                details = `${action}${subSuffix}`;
+                const maxActionLen = Math.max(2, 128 - subSuffix.length);
+                const truncatedAction = truncateRpcText(action, maxActionLen) || action;
+                details = truncateRpcText(`${truncatedAction}${subSuffix}`, 128);
                 smallImageKey = "gear";
                 smallImageText = "Executing tool";
                 break;
@@ -386,15 +956,47 @@ export class PresenceStateMachine {
                 return null;
         }
 
-        return {
-            details,
-            state: this.formatState(status),
-            startTimestamp: this.startTimestamp,
-            largeImageKey: this.largeImageKey,
-            largeImageText: this.largeImageText,
+        let largeImageKey = this.largeImageKey;
+        let largeImageText = this.largeImageText;
+
+        const slot = effectiveConfig.techStackIconSlot ?? "small";
+        const { stack: activeStack, isSensitiveTarget } = this.resolveActiveTechStack(
+            workspace,
+            status,
+            effectiveConfig,
+            profile,
+            activeSession,
+            now
+        );
+
+        if (activeStack && !isSensitiveTarget) {
+            if (slot === "large") {
+                largeImageKey = truncateRpcText(activeStack.assetKey, 32) ?? this.largeImageKey;
+                largeImageText =
+                    truncateRpcText(`${activeStack.label} — ${this.largeImageText}`, 128) ??
+                    this.largeImageText;
+            } else if (status === PresenceStatus.EXECUTING_TOOL) {
+                smallImageKey = truncateRpcText(activeStack.assetKey, 32) ?? "gear";
+                smallImageText = truncateRpcText(activeStack.label, 128) ?? "Executing tool";
+            }
+        }
+
+        const party = this.buildPartyMetrics(workspace, status, subCount);
+        const activity: PresenceActivity = {
+            details: truncateRpcText(details, 128),
+            state: this.formatState(workspace, status),
+            startTimestamp: workspace.startTimestamp,
+            largeImageKey,
+            largeImageText: truncateRpcText(largeImageText, 128),
             smallImageKey,
-            smallImageText,
-            buttons: this.getButtons()
+            smallImageText: truncateRpcText(smallImageText, 128),
+            buttons: this.getButtons(workspace, effectiveConfig, profile)
         };
+
+        if (party) {
+            activity.party = party;
+        }
+
+        return activity;
     }
 }
