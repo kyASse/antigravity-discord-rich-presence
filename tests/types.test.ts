@@ -24,7 +24,7 @@ describe("Types & Defaults", () => {
         assert.equal(PresenceStatus.WAITING_REVIEW, "WAITING_REVIEW");
         assert.equal(PresenceStatus.IDLE, "IDLE");
         assert.equal(PresenceStatus.STOPPED, "STOPPED");
-        assert.equal(DEFAULT_CONFIG.clientId, "1441771215290372156");
+        assert.equal(DEFAULT_CONFIG.clientId, "1568484776703299726");
         assert.equal(DEFAULT_CONFIG.idleTimeoutSeconds, 300);
         assert.equal(DEFAULT_CONFIG.privacyMode, false);
         assert.equal(DEFAULT_CONFIG.privacyProfile, "balanced");

@@ -106,7 +106,7 @@ The plugin works out of the box with zero configuration. Settings are resolved u
 
 | Variable | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `AGY_DISCORD_CLIENT_ID` | `string` | `1441771215290372156` | Custom Discord Application Client ID *(daemon-level)* |
+| `AGY_DISCORD_CLIENT_ID` | `string` | `1568484776703299726` | Custom Discord Application Client ID *(daemon-level)* |
 | `AGY_DISCORD_PRIVACY_PROFILE` | `string` | `"balanced"` | Privacy preset: `"stealth"`, `"balanced"`, or `"showcase"` |
 | `AGY_DISCORD_PRIVACY_MODE` | `boolean` | `false` | Legacy flag: when `true` (and profile unset), maps to `"stealth"` |
 | `AGY_DISCORD_IDLE_TIMEOUT` | `number` | `300` | Inactivity idle timeout in seconds (default: 5 minutes) |
@@ -134,7 +134,7 @@ Example JSON configuration:
 
 ```json
 {
-  "clientId": "1441771215290372156",
+  "clientId": "1568484776703299726",
   "privacyProfile": "balanced",
   "idleTimeoutSeconds": 300,
   "showRepoButton": true,

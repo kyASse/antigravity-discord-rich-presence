@@ -61,7 +61,7 @@ export interface CompletedTurnSummary {
 }
 
 export const DEFAULT_CONFIG: PluginConfig = {
-    clientId: "1441771215290372156",
+    clientId: "1568484776703299726",
     privacyMode: false,
     privacyProfile: "balanced",
     idleTimeoutSeconds: 300,

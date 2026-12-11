@@ -1,8 +1,9 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { sendIpcMessage } from "../src/ipc.js";
 
 describe("E2E Integration & Build Verification", () => {
     it("ensures build script generates standalone bin/daemon.js and bin/dispatch.js", () => {
@@ -19,13 +20,63 @@ describe("E2E Integration & Build Verification", () => {
     });
 
     it("validates plugin.json and hooks.json manifests", () => {
+        const pkg = JSON.parse(fs.readFileSync("package.json", "utf-8"));
         const plugin = JSON.parse(fs.readFileSync("plugin.json", "utf-8"));
         const hooks = JSON.parse(fs.readFileSync("hooks.json", "utf-8"));
         assert.equal(plugin.name, "antigravity-discord-presence");
+        assert.equal(plugin.version, pkg.version, "plugin.json version must match package.json version");
         assert.ok(hooks["discord-presence"] !== undefined, "hooks.json must contain discord-presence group");
         const groupKeys = Object.keys(hooks);
         assert.equal(groupKeys.length, 1, "hooks.json must not register duplicate hook groups");
         assert.equal(groupKeys[0], "discord-presence");
+    });
+
+    it("verifies bin/daemon.js boots cleanly under Node ESM and accepts an IPC hook", async () => {
+        const testPipe = process.platform === "win32"
+            ? `\\\\.\\pipe\\agy-e2e-daemon-${process.pid}-${Date.now()}`
+            : `/tmp/agy-e2e-daemon-${process.pid}-${Date.now()}.sock`;
+
+        const child = spawn("node", ["bin/daemon.js"], {
+            stdio: ["ignore", "pipe", "pipe"],
+            env: {
+                ...process.env,
+                AGY_IPC_PATH: testPipe,
+                AGY_DISCORD_WATCHDOG_TIMEOUT: "60"
+            }
+        });
+
+        let stderr = "";
+        let childExitedEarly = false;
+        child.stderr?.on("data", (chunk: Buffer | string) => {
+            stderr += chunk.toString();
+        });
+        const onExit = () => {
+            childExitedEarly = true;
+        };
+        child.once("exit", onExit);
+
+        try {
+            let delivered = false;
+            const deadline = Date.now() + 3000;
+            while (Date.now() < deadline && !childExitedEarly) {
+                delivered = await sendIpcMessage(
+                    { event: "PreInvocation", conversationId: "e2e-boot" },
+                    200,
+                    testPipe
+                );
+                if (delivered) break;
+                await new Promise((r) => setTimeout(r, 50));
+            }
+
+            assert.equal(childExitedEarly, false, `bin/daemon.js exited early. stderr: ${stderr}`);
+            assert.equal(stderr.includes("Dynamic require"), false, `Unexpected ESM dynamic require error: ${stderr}`);
+            assert.equal(delivered, true, "bin/daemon.js did not accept IPC hook within 3s");
+        } finally {
+            child.removeListener("exit", onExit);
+            if (!child.killed && child.exitCode === null) {
+                child.kill();
+            }
+        }
     });
 
     it("verifies bin/dispatch.js responds correctly as a hook command", () => {

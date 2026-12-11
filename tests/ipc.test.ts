@@ -257,7 +257,7 @@ describe("RPC Daemon Core", () => {
 
         const daemon = new RpcDaemon(
             {
-                clientId: "1441771215290372156",
+                clientId: DEFAULT_CONFIG.clientId,
                 privacyMode: false,
                 privacyProfile: "balanced",
                 idleTimeoutSeconds: 0.05, // 50ms idle timeout for testing
