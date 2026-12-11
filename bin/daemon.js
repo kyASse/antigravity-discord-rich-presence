@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { createRequire as __createRequire } from "node:module";
+const require = __createRequire(import.meta.url);
 
 var __create = Object.create;
 var __defProp = Object.defineProperty;
@@ -31369,7 +31371,7 @@ import path5 from "node:path";
 
 // src/types.ts
 var DEFAULT_CONFIG = {
-  clientId: "1441771215290372156",
+  clientId: "1568484776703299726",
   privacyMode: false,
   privacyProfile: "balanced",
   idleTimeoutSeconds: 300,
