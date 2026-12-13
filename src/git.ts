@@ -9,14 +9,64 @@ export interface GitInfo {
     hasUpstream?: boolean;
 }
 
+export interface GitInfoResult {
+    info: GitInfo;
+    timedOut: boolean;
+}
+
+export interface ExecGitResult {
+    value?: string;
+    timedOut: boolean;
+}
+
+export type ExecGitFn = (args: string[], cwd: string, timeoutMs: number) => Promise<ExecGitResult>;
+
+export interface GitInfoOptions {
+    timeoutMs?: number;
+    execGitFn?: ExecGitFn;
+}
+
+export const HARDENED_GIT_FLAGS = [
+    "-c",
+    "protocol.ext.allow=never",
+    "-c",
+    "submodule.recurse=false",
+    "-c",
+    "core.fsmonitor=false"
+] as const;
+
 const DEFAULT_GIT_TIMEOUT_MS = 2000;
 
-function execGit(args: string[], cwd: string, timeoutMs: number = DEFAULT_GIT_TIMEOUT_MS): Promise<string | undefined> {
+/**
+ * Classifies child_process errors caused by command timeout (`killed === true` or `code === "ETIMEDOUT"`).
+ */
+export function isGitTimeoutError(error: unknown): boolean {
+    if (!error || typeof error !== "object") {
+        return false;
+    }
+    const candidate = error as { killed?: unknown; code?: unknown };
+    return candidate.killed === true || candidate.code === "ETIMEDOUT";
+}
+
+function hasHardenedPrefix(args: readonly string[]): boolean {
+    if (args.length < HARDENED_GIT_FLAGS.length) {
+        return false;
+    }
+    for (let i = 0; i < HARDENED_GIT_FLAGS.length; i += 1) {
+        if (args[i] !== HARDENED_GIT_FLAGS[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+function execGit(args: string[], cwd: string, timeoutMs: number = DEFAULT_GIT_TIMEOUT_MS): Promise<ExecGitResult> {
+    const fullArgs = hasHardenedPrefix(args) ? args : [...HARDENED_GIT_FLAGS, ...args];
     return new Promise((resolve) => {
         try {
             execFile(
                 "git",
-                args,
+                fullArgs,
                 {
                     cwd,
                     timeout: timeoutMs,
@@ -25,16 +75,23 @@ function execGit(args: string[], cwd: string, timeoutMs: number = DEFAULT_GIT_TI
                     maxBuffer: 1024 * 64
                 },
                 (error, stdout) => {
-                    if (error || !stdout) {
-                        resolve(undefined);
+                    if (error) {
+                        resolve({ timedOut: isGitTimeoutError(error) });
+                        return;
+                    }
+                    if (!stdout) {
+                        resolve({ timedOut: false });
                         return;
                     }
                     const trimmed = stdout.trim();
-                    resolve(trimmed.length > 0 ? trimmed : undefined);
+                    resolve({
+                        value: trimmed.length > 0 ? trimmed : undefined,
+                        timedOut: false
+                    });
                 }
             );
         } catch {
-            resolve(undefined);
+            resolve({ timedOut: false });
         }
     });
 }
@@ -53,24 +110,48 @@ function extractRepoNameFromUrl(urlStr: string): string | undefined {
     return undefined;
 }
 
+function normalizeGitValue(value?: string): string | undefined {
+    if (typeof value !== "string") {
+        return undefined;
+    }
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : undefined;
+}
+
 /**
- * Safely inspects a directory for Git branch, repository name, and remote URL.
- * Runs non-blocking git commands with a short timeout (2000ms).
- * Sanitizes any remote URLs to remove credentials.
- * Never throws; returns empty object on non-git directories or errors.
+ * Safely inspects a directory for Git branch, repository name, and remote URL,
+ * returning both metadata and whether any git subcommand timed out.
+ * Runs non-blocking git commands with hardened flags and a short timeout (2000ms default).
+ * Never throws; returns `{ info: {}, timedOut: false }` on non-git directories or errors.
  */
-export async function getGitInfo(dirPath: string): Promise<GitInfo> {
+export async function getGitInfoWithMeta(dirPath: string, options?: GitInfoOptions): Promise<GitInfoResult> {
     if (!dirPath || typeof dirPath !== "string") {
-        return {};
+        return { info: {}, timedOut: false };
     }
 
+    const timeoutMs =
+        typeof options?.timeoutMs === "number" && Number.isFinite(options.timeoutMs) && options.timeoutMs > 0
+            ? options.timeoutMs
+            : DEFAULT_GIT_TIMEOUT_MS;
+    const runGit = options?.execGitFn ?? execGit;
+    const invoke = (subArgs: string[]): Promise<ExecGitResult> =>
+        runGit([...HARDENED_GIT_FLAGS, ...subArgs], dirPath, timeoutMs);
+
     try {
-        const [branchRaw, remoteRaw, topLevelRaw, upstreamRaw] = await Promise.all([
-            execGit(["rev-parse", "--abbrev-ref", "HEAD"], dirPath),
-            execGit(["config", "--get", "remote.origin.url"], dirPath),
-            execGit(["rev-parse", "--show-toplevel"], dirPath),
-            execGit(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], dirPath)
+        const [branchRes, remoteRes, topLevelRes, upstreamRes] = await Promise.all([
+            invoke(["rev-parse", "--abbrev-ref", "HEAD"]),
+            invoke(["config", "--get", "remote.origin.url"]),
+            invoke(["rev-parse", "--show-toplevel"]),
+            invoke(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"])
         ]);
+
+        const timedOut = Boolean(
+            branchRes.timedOut || remoteRes.timedOut || topLevelRes.timedOut || upstreamRes.timedOut
+        );
+        const branchRaw = normalizeGitValue(branchRes.value);
+        const remoteRaw = normalizeGitValue(remoteRes.value);
+        const topLevelRaw = normalizeGitValue(topLevelRes.value);
+        const upstreamRaw = normalizeGitValue(upstreamRes.value);
 
         const info: GitInfo = {};
 
@@ -105,10 +186,21 @@ export async function getGitInfo(dirPath: string): Promise<GitInfo> {
             }
         }
 
-        return info;
-    } catch {
-        return {};
+        return { info, timedOut };
+    } catch (error) {
+        return { info: {}, timedOut: isGitTimeoutError(error) };
     }
+}
+
+/**
+ * Safely inspects a directory for Git branch, repository name, and remote URL.
+ * Runs non-blocking git commands with a short timeout (2000ms).
+ * Sanitizes any remote URLs to remove credentials.
+ * Never throws; returns empty object on non-git directories or errors.
+ */
+export async function getGitInfo(dirPath: string): Promise<GitInfo> {
+    const result = await getGitInfoWithMeta(dirPath);
+    return result.info;
 }
 
 const BRANCH_PATH_PREFIXES: ReadonlyArray<readonly [string, string]> = [
