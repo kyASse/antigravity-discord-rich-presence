@@ -1,3 +1,4 @@
+import os from "node:os";
 import path from "node:path";
 import type { PrivacyProfile } from "./types.js";
 
@@ -53,6 +54,119 @@ export function sanitizeGitUrl(rawUrl: string): string | undefined {
     }
 }
 
+const RAW_TOKEN_PATTERNS: readonly RegExp[] = [
+    /\bsk-[A-Za-z0-9_-]{6,}\b/g,
+    /\bAIza[A-Za-z0-9_-]{12,}\b/g,
+    /\bxai-[A-Za-z0-9_-]{8,}\b/g,
+    /\bgithub_pat_[A-Za-z0-9_]{12,}\b/g,
+    /\bgh[pousr]_[A-Za-z0-9_]{12,}\b/g,
+    /\bglpat-[A-Za-z0-9_-]{20,}\b/g
+];
+
+function scrubSecrets(text: string, inlineUrlReplacement: "$1" | "$1***@"): string {
+    if (!text || typeof text !== "string") {
+        return "";
+    }
+
+    let sanitized = text;
+
+    // Mask Discord webhook URLs before generic URL/credential rules
+    sanitized = sanitized.replace(
+        /https?:\/\/(?:(?:ptb|canary)\.)?discord(?:app)?\.com\/api(?:\/v\d+)?\/webhooks\/\d+\/[^\s"']+/gi,
+        "https://discord.com/api/webhooks/***/***"
+    );
+
+    // Mask credentials in inline URLs (handles both token@ and user:pass@)
+    sanitized = sanitized.replace(/(https?:\/\/)[^/\s@]+@/gi, inlineUrlReplacement);
+
+    // Mask sensitive URL query parameters
+    sanitized = sanitized.replace(
+        /([?&](?:token|auth|signature|key|secret)=)[^&\s#"']+/gi,
+        "$1***"
+    );
+
+    // Mask key=value or key:value secrets (supporting quoted strings with spaces)
+    sanitized = sanitized.replace(
+        /(\b(?:token|password|pass|secret|api[_-]?key|access[_-]?token|auth[_-]?token|private[_-]?key)\b\s*[:=]\s*)('[^']*'|"[^"]*"|[^\s'";&|]+)/gi,
+        "$1***"
+    );
+
+    // Mask CLI flags like --password secret or --token=secret (supporting quoted strings with spaces)
+    sanitized = sanitized.replace(
+        /(^|\s)(--token|--password|--secret|--api[_-]?key)(\s+|=\s*)('[^']*'|"[^"]*"|[^\s'";&|]+)/gi,
+        "$1$2$3***"
+    );
+
+    // Mask Bearer tokens
+    sanitized = sanitized.replace(/(Bearer\s+)[A-Za-z0-9_.~+/=-]+/gi, "$1***");
+
+    // Mask common raw token patterns
+    for (const pattern of RAW_TOKEN_PATTERNS) {
+        sanitized = sanitized.replace(pattern, "***");
+    }
+
+    return sanitized;
+}
+
+function escapeRegExp(value: string): string {
+    return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Masks sensitive credentials, webhook URLs, query secrets, and modern API tokens in arbitrary text.
+ */
+export function sanitizeSecretText(text: string): string {
+    return scrubSecrets(text, "$1***@");
+}
+
+/**
+ * Replaces occurrences of the user's home directory (Windows, POSIX, and JSON-escaped variants)
+ * with `<USER_HOME>`. Skips replacement when `homeDir.length < 4`.
+ */
+export function sanitizeHomeDirPaths(text: string, homeDir: string = os.homedir()): string {
+    if (!text || typeof text !== "string") {
+        return "";
+    }
+
+    if (!homeDir || typeof homeDir !== "string" || homeDir.length < 4) {
+        return text;
+    }
+
+    const trimmedHome = homeDir.replace(/[\\/]+$/, "");
+    if (trimmedHome.length < 4) {
+        return text;
+    }
+
+    const forward = trimmedHome.replace(/\\/g, "/");
+    const backslash = trimmedHome.replace(/\//g, "\\");
+    const jsonEscaped = backslash.replace(/\\/g, "\\\\");
+
+    const variants = Array.from(new Set([trimmedHome, forward, backslash, jsonEscaped]))
+        .filter(Boolean)
+        .sort((a, b) => b.length - a.length);
+
+    if (variants.length === 0) {
+        return text;
+    }
+
+    const flags = process.platform === "win32" ? "gi" : "g";
+    const pattern = new RegExp(variants.map(escapeRegExp).join("|"), flags);
+    return text.replace(pattern, "<USER_HOME>");
+}
+
+/**
+ * Sanitizes log lines by collapsing CR/LF sequences (preventing multi-line log forging),
+ * masking secrets, and redacting user home directory paths.
+ */
+export function sanitizeLogLine(text: string, homeDir: string = os.homedir()): string {
+    if (!text || typeof text !== "string") {
+        return "";
+    }
+
+    const collapsed = text.replace(/[\r\n]+/g, " ");
+    return sanitizeHomeDirPaths(sanitizeSecretText(collapsed), homeDir);
+}
+
 /**
  * Sanitizes command strings.
  * If privacyMode is true, strips all arguments and reveals only the base command/executable.
@@ -84,44 +198,63 @@ export function sanitizeCommand(command: string, privacyMode: boolean = false): 
         return base.replace(/\.(exe|cmd|bat)$/i, "") || firstToken;
     }
 
-    let sanitized = command;
-
-    // Mask credentials in inline URLs (handles both token@ and user:pass@)
-    sanitized = sanitized.replace(/(https?:\/\/)[^/\s@]+@/gi, "$1");
-
-    // Mask key=value or key:value secrets (supporting quoted strings with spaces)
-    sanitized = sanitized.replace(
-        /(\b(?:token|password|pass|secret|api[_-]?key|access[_-]?token|auth[_-]?token|private[_-]?key)\b\s*[:=]\s*)('[^']*'|"[^"]*"|[^\s;&|]+)/gi,
-        "$1***"
-    );
-
-    // Mask CLI flags like --password secret or --token=secret (supporting quoted strings with spaces)
-    sanitized = sanitized.replace(
-        /(^|\s)(--token|--password|--secret|--api[_-]?key)(\s+|=\s*)('[^']*'|"[^"]*"|[^\s;&|]+)/gi,
-        "$1$2$3***"
-    );
-
-    // Mask Bearer tokens
-    sanitized = sanitized.replace(/(Bearer\s+)[A-Za-z0-9_.~+/-]+/gi, "$1***");
-
-    // Mask common raw token patterns
-    sanitized = sanitized.replace(/\bgh[pousr]_[A-Za-z0-9_]{36,}\b/g, "***");
-    sanitized = sanitized.replace(/\bglpat-[A-Za-z0-9_-]{20,}\b/g, "***");
-
-    return sanitized;
+    return scrubSecrets(command, "$1");
 }
 
-const SENSITIVE_DOTFILES = new Set([
+const SENSITIVE_DIR_SEGMENTS = new Set([
+    ".ssh",
+    ".aws",
+    ".gnupg",
+    ".kube",
+    ".azure"
+]);
+
+const SENSITIVE_SYSTEM_SUBPATHS: readonly RegExp[] = [
+    /^\/etc\/(?:shadow|gshadow|master\.passwd|sudoers)(?:\/|$)/,
+    /(?:^|\/)windows\/system32\/config\/(?:sam|system|security)(?:\/|$)/,
+    /(?:^|\/)\.config\/(?:gcloud|gh)(?:\/|$)/,
+    /(?:^|\/)library\/keychains(?:\/|$)/,
+    /(?:^|\/)\.gemini\/config\/(?:config|mcp_config)\.json$/,
+    /(?:^|\/)\.gemini\/antigravity\/state\.vscdb$/,
+    /(?:^|\/)\.gemini\/antigravity\/conversations(?:\/|$)/
+];
+
+const SENSITIVE_BASENAMES = new Set([
     ".npmrc",
     ".pypirc",
     ".netrc",
     ".htpasswd",
-    ".pgpass"
+    ".pgpass",
+    ".git-credentials",
+    ".claude.json",
+    "kubeconfig",
+    "mcp_config.json",
+    "oauth_creds.json",
+    "google_accounts.json",
+    "secrets.json",
+    "credentials.json",
+    "auth.json",
+    "token.json",
+    "keys.txt",
+    "state.vscdb",
+    "transcript.jsonl",
+    "transcript_full.jsonl",
+    "cookies",
+    "cookies-journal",
+    "login data",
+    "login data-journal",
+    "local state",
+    "web data",
+    "antigravity-discord-rpc.json"
 ]);
+
+const SENSITIVE_EXTENSIONS_RE = /\.(pem|key|p12|pfx|jks|keystore|ppk|kdbx|ovpn|vscdb|sqlite|sqlite3|db)$/i;
+const SSH_PUBLIC_KEY_RE = /^id_(rsa|ed25519|ecdsa|dsa)(?:_sk)?\.pub$/i;
+const SSH_PRIVATE_KEY_RE = /^id_(rsa|ed25519|ecdsa|dsa)(?:_sk)?(?:\.(?!pub$).*)?$/i;
 
 /**
  * Returns true if the given file path or filename matches sensitive credential,
- * environment, key, or certificate patterns that should never leak to Discord.
+ * environment, key, directory, or database patterns that should never leak to Discord.
  */
 export function isSensitiveFilename(filePath: string): boolean {
     if (!filePath || typeof filePath !== "string") {
@@ -133,24 +266,46 @@ export function isSensitiveFilename(filePath: string): boolean {
         return false;
     }
 
-    const base = path.basename(trimmed.replace(/\\/g, "/")).toLowerCase();
+    const normalized = trimmed.replace(/\\/g, "/");
+    const lower = normalized.toLowerCase();
+    const base = path.posix.basename(lower);
     if (!base) {
         return false;
+    }
+
+    const segments = lower.split("/").filter(Boolean);
+    for (const seg of segments) {
+        if (seg === ".ssh") {
+            // Preserve existing non-sensitive contract for public SSH keys (e.g., id_rsa.pub)
+            if (!SSH_PUBLIC_KEY_RE.test(base)) {
+                return true;
+            }
+            continue;
+        }
+        if (SENSITIVE_DIR_SEGMENTS.has(seg)) {
+            return true;
+        }
+    }
+
+    for (const pattern of SENSITIVE_SYSTEM_SUBPATHS) {
+        if (pattern.test(lower)) {
+            return true;
+        }
     }
 
     if (/^\.env(\.|$)/i.test(base)) {
         return true;
     }
 
-    if (/\.(pem|key|p12|pfx|jks|keystore|ppk)$/i.test(base)) {
+    if (SENSITIVE_EXTENSIONS_RE.test(base)) {
         return true;
     }
 
-    if (/^id_(rsa|ed25519|ecdsa|dsa)(?:\.(?!pub$).*)?$/i.test(base)) {
+    if (SSH_PRIVATE_KEY_RE.test(base)) {
         return true;
     }
 
-    if (SENSITIVE_DOTFILES.has(base)) {
+    if (SENSITIVE_BASENAMES.has(base)) {
         return true;
     }
 
