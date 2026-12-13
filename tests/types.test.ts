@@ -5,6 +5,7 @@ import {
     PresenceStatus,
     DEFAULT_CONFIG,
     DEFAULT_SUBAGENT_TTL_MS,
+    DEFAULT_WATCHDOG_TIMEOUT_MS,
     loadConfigFromEnv,
     loadWatchdogTimeoutMsFromEnv,
     loadSubagentTtlMsFromEnv,
@@ -28,6 +29,8 @@ describe("Types & Defaults", () => {
         assert.equal(DEFAULT_CONFIG.idleTimeoutSeconds, 300);
         assert.equal(DEFAULT_CONFIG.privacyMode, false);
         assert.equal(DEFAULT_CONFIG.privacyProfile, "balanced");
+        assert.equal(DEFAULT_CONFIG.logEnabled, true);
+        assert.equal(DEFAULT_WATCHDOG_TIMEOUT_MS, 1_800_000);
     });
 
     it("loads PluginConfig and watchdog timeout from env vars with safe fallbacks", () => {
@@ -48,7 +51,8 @@ describe("Types & Defaults", () => {
             techStackIcons: "auto",
             techStackIconSlot: "small",
             showBranchUrl: true,
-            notifyMinSeconds: 180
+            notifyMinSeconds: 180,
+            logEnabled: true
         });
 
         const invalid = loadConfigFromEnv({
@@ -203,6 +207,17 @@ describe("Types & Defaults", () => {
             AGY_DISCORD_NOTIFY_MIN_SECONDS: "12s"
         });
         assert.equal(nonNumeric.notifyMinSeconds, 180);
+    });
+
+    it("loads logEnabled from AGY_DISCORD_LOG_ENABLED with safe true fallback", () => {
+        assert.equal(DEFAULT_CONFIG.logEnabled, true);
+        assert.equal(loadConfigFromEnv({}).logEnabled, true);
+        assert.equal(loadConfigFromEnv({ AGY_DISCORD_LOG_ENABLED: "false" }).logEnabled, false);
+        assert.equal(loadConfigFromEnv({ AGY_DISCORD_LOG_ENABLED: " 0 " }).logEnabled, false);
+        assert.equal(loadConfigFromEnv({ AGY_DISCORD_LOG_ENABLED: "TRUE" }).logEnabled, true);
+        assert.equal(loadConfigFromEnv({ AGY_DISCORD_LOG_ENABLED: "1" }).logEnabled, true);
+        assert.equal(loadConfigFromEnv({ AGY_DISCORD_LOG_ENABLED: "invalid" }).logEnabled, true);
+        assert.equal(loadConfigFromEnv({ AGY_DISCORD_LOG_ENABLED: "   " }).logEnabled, true);
     });
 });
 

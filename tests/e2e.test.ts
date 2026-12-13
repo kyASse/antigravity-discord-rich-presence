@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { sendIpcMessage } from "../src/ipc.js";
 
@@ -32,15 +33,19 @@ describe("E2E Integration & Build Verification", () => {
     });
 
     it("verifies bin/daemon.js boots cleanly under Node ESM and accepts an IPC hook", async () => {
+        const tmpDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-e2e-data-"));
         const testPipe = process.platform === "win32"
             ? `\\\\.\\pipe\\agy-e2e-daemon-${process.pid}-${Date.now()}`
-            : `/tmp/agy-e2e-daemon-${process.pid}-${Date.now()}.sock`;
+            : path.join(tmpDataDir, "daemon.sock");
 
         const child = spawn("node", ["bin/daemon.js"], {
             stdio: ["ignore", "pipe", "pipe"],
             env: {
                 ...process.env,
+                PLUGIN_DATA: tmpDataDir,
                 AGY_IPC_PATH: testPipe,
+                AGY_DISCORD_PID_FILE: "",
+                AGY_DISCORD_LOG_FILE: "",
                 AGY_DISCORD_WATCHDOG_TIMEOUT: "60"
             }
         });
@@ -74,15 +79,31 @@ describe("E2E Integration & Build Verification", () => {
         } finally {
             child.removeListener("exit", onExit);
             if (!child.killed && child.exitCode === null) {
-                child.kill();
+                await new Promise<void>((resolve) => {
+                    const timer = setTimeout(resolve, 1500);
+                    timer.unref();
+                    child.once("exit", () => {
+                        clearTimeout(timer);
+                        resolve();
+                    });
+                    child.kill();
+                });
             }
+            fs.rmSync(tmpDataDir, { recursive: true, force: true });
         }
     });
 
     it("verifies bin/dispatch.js responds correctly as a hook command", () => {
+        const offlinePipe = process.platform === "win32"
+            ? `\\\\.\\pipe\\agy-e2e-dispatch-offline-${process.pid}-${Date.now()}`
+            : `/tmp/agy-e2e-dispatch-offline-${process.pid}-${Date.now()}.sock`;
         const output = execFileSync("node", ["bin/dispatch.js", "--event", "PreToolUse"], {
             encoding: "utf-8",
-            env: { ...process.env, AGY_AUTO_SPAWN: "false" }
+            env: {
+                ...process.env,
+                AGY_IPC_PATH: offlinePipe,
+                AGY_AUTO_SPAWN: "false"
+            }
         });
         const parsed = JSON.parse(output.trim());
         assert.equal(parsed.decision, "allow");

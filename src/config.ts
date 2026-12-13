@@ -1,21 +1,36 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { resolveSafeWatchDir } from "./fs-atomic.js";
 import {
+    CONFIG_SCHEMA,
+    ConfigFingerprintTracker,
     DEFAULT_CONFIG,
     DEFAULT_SUBAGENT_TTL_MS,
-    parsePrivacyProfile,
-    parseTechStackIcons,
-    parseTechStackIconSlot,
-    type PluginConfig
-} from "./types.js";
+    DEFAULT_WATCHDOG_TIMEOUT_MS,
+    GLOBAL_PLUGIN_OVERRIDE_KEYS,
+    WORKSPACE_OVERRIDE_KEYS,
+    computeConfigFingerprint,
+    parseConfigObject,
+    parseConfigOverridesFromEnv,
+    toPluginOverrides,
+    toWorkspaceOverrides,
+    type ConfigOverrides
+} from "./config-schema.js";
+import type { PluginConfig } from "./types.js";
 
-const DEFAULT_WATCHDOG_TIMEOUT_MS = 1_800_000;
-
-export interface ConfigOverrides extends Partial<PluginConfig> {
-    watchdogTimeoutSeconds?: number;
-    subagentTtlSeconds?: number;
-}
+export {
+    CONFIG_SCHEMA,
+    ConfigFingerprintTracker,
+    GLOBAL_PLUGIN_OVERRIDE_KEYS,
+    WORKSPACE_OVERRIDE_KEYS,
+    computeConfigFingerprint,
+    parseConfigObject,
+    parseConfigOverridesFromEnv,
+    toPluginOverrides,
+    toWorkspaceOverrides,
+    type ConfigOverrides
+};
 
 export interface LoadedDaemonConfig {
     config: PluginConfig;
@@ -23,6 +38,43 @@ export interface LoadedDaemonConfig {
     envOverrides: Partial<PluginConfig>;
     watchdogMs: number;
     subagentTtlMs: number;
+}
+
+export interface StrictConfigLoadResult {
+    ok: boolean;
+    missing?: boolean;
+    overrides: ConfigOverrides;
+}
+
+export interface GlobalConfigWatcherOptions {
+    globalConfigPath?: string;
+    debounceMs?: number;
+    onChange: (globalConfig: Partial<PluginConfig>) => void;
+    onWarning?: (message: string) => void;
+}
+
+const DEFAULT_WATCH_DEBOUNCE_MS = 150;
+
+function isEnoent(err: unknown): boolean {
+    return (err as NodeJS.ErrnoException | null)?.code === "ENOENT";
+}
+
+function matchesWatchedFilename(
+    filename: string | Buffer | null | undefined,
+    targetBasename: string
+): boolean {
+    if (filename === null || filename === undefined) {
+        return true;
+    }
+    const rawName = Buffer.isBuffer(filename) ? filename.toString("utf8") : filename;
+    if (!rawName) {
+        return true;
+    }
+    const eventBase = path.basename(rawName);
+    if (process.platform === "win32") {
+        return eventBase.toLowerCase() === targetBasename.toLowerCase();
+    }
+    return eventBase === targetBasename;
 }
 
 /**
@@ -39,123 +91,40 @@ export function getWorkspaceConfigPath(cwd: string): string {
     return path.join(path.resolve(cwd), ".agents", "discord-rpc.json");
 }
 
-function normalizePrivacyLayer(
-    target: ConfigOverrides,
-    rawProfile: unknown,
-    rawPrivacyMode: unknown
-): void {
-    const profile = typeof rawProfile === "string" ? parsePrivacyProfile(rawProfile) : undefined;
-    if (profile) {
-        target.privacyProfile = profile;
-        target.privacyMode = profile === "stealth";
-        return;
-    }
-
-    if (typeof rawPrivacyMode === "boolean") {
-        target.privacyMode = rawPrivacyMode;
-        target.privacyProfile = rawPrivacyMode ? "stealth" : "balanced";
-    }
-}
-
-function parseOptionalBoolean(raw: unknown, allowString = true): boolean | undefined {
-    if (typeof raw === "boolean") {
-        return raw;
-    }
-    if (!allowString || typeof raw !== "string") {
-        return undefined;
-    }
-    const trimmed = raw.trim().toLowerCase();
-    if (trimmed === "true" || trimmed === "1") {
-        return true;
-    }
-    if (trimmed === "false" || trimmed === "0") {
-        return false;
-    }
-    return undefined;
-}
-
-function parseOptionalNonEmptyString(raw: unknown): string | undefined {
-    if (typeof raw !== "string") {
-        return undefined;
-    }
-    const trimmed = raw.trim();
-    return trimmed.length > 0 ? trimmed : undefined;
-}
-
-function parseOptionalPositiveInt(raw: string | undefined): number | undefined {
-    const trimmed = raw?.trim();
-    if (trimmed && /^\d+$/.test(trimmed)) {
-        const parsed = Number.parseInt(trimmed, 10);
-        if (Number.isFinite(parsed) && parsed > 0) {
-            return parsed;
+/**
+ * Reads and validates an optional JSON config file, distinguishing missing (`ENOENT`)
+ * from empty, malformed, non-object, or unreadable files.
+ */
+export function loadConfigFileStrict(filePath: string): StrictConfigLoadResult {
+    let raw: string;
+    try {
+        raw = fs.readFileSync(filePath, "utf-8").replace(/^\uFEFF/, "");
+    } catch (err) {
+        if (isEnoent(err)) {
+            return { ok: false, missing: true, overrides: {} };
         }
-    }
-    return undefined;
-}
-
-interface RawPluginOverrideFields {
-    clientId?: unknown;
-    privacyProfile?: unknown;
-    privacyMode?: unknown;
-    showRepoButton?: unknown;
-    techStackIcons?: unknown;
-    techStackIconSlot?: unknown;
-    showBranchUrl?: unknown;
-    customButtonLabel?: unknown;
-    customButtonUrl?: unknown;
-    webhookUrl?: unknown;
-}
-
-function assignCommonPluginOverrides(
-    target: ConfigOverrides,
-    raw: RawPluginOverrideFields,
-    allowStringBooleans: boolean
-): void {
-    const clientId = parseOptionalNonEmptyString(raw.clientId);
-    if (clientId !== undefined) {
-        target.clientId = clientId;
+        return { ok: false, overrides: {} };
     }
 
-    normalizePrivacyLayer(
-        target,
-        raw.privacyProfile,
-        parseOptionalBoolean(raw.privacyMode, allowStringBooleans)
-    );
-
-    const showRepoButton = parseOptionalBoolean(raw.showRepoButton, allowStringBooleans);
-    if (showRepoButton !== undefined) {
-        target.showRepoButton = showRepoButton;
+    if (raw.trim().length === 0) {
+        return { ok: false, overrides: {} };
     }
 
-    const techStackIcons = parseTechStackIcons(raw.techStackIcons);
-    if (techStackIcons !== undefined) {
-        target.techStackIcons = techStackIcons;
+    let parsed: unknown;
+    try {
+        parsed = JSON.parse(raw);
+    } catch {
+        return { ok: false, overrides: {} };
     }
 
-    const techStackIconSlot = parseTechStackIconSlot(raw.techStackIconSlot);
-    if (techStackIconSlot !== undefined) {
-        target.techStackIconSlot = techStackIconSlot;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return { ok: false, overrides: {} };
     }
 
-    const showBranchUrl = parseOptionalBoolean(raw.showBranchUrl, allowStringBooleans);
-    if (showBranchUrl !== undefined) {
-        target.showBranchUrl = showBranchUrl;
-    }
-
-    const customButtonLabel = parseOptionalNonEmptyString(raw.customButtonLabel);
-    if (customButtonLabel !== undefined) {
-        target.customButtonLabel = customButtonLabel;
-    }
-
-    const customButtonUrl = parseOptionalNonEmptyString(raw.customButtonUrl);
-    if (customButtonUrl !== undefined) {
-        target.customButtonUrl = customButtonUrl;
-    }
-
-    const webhookUrl = parseOptionalNonEmptyString(raw.webhookUrl);
-    if (webhookUrl !== undefined) {
-        target.webhookUrl = webhookUrl;
-    }
+    return {
+        ok: true,
+        overrides: parseConfigObject(parsed)
+    };
 }
 
 /**
@@ -163,138 +132,7 @@ function assignCommonPluginOverrides(
  * Returns {} safely if the file does not exist, is unreadable, or contains invalid JSON.
  */
 export function loadConfigFile(filePath: string): ConfigOverrides {
-    try {
-        const raw = fs.readFileSync(filePath, "utf-8").replace(/^\uFEFF/, "");
-        const parsed: unknown = JSON.parse(raw);
-        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-            return {};
-        }
-
-        const data = parsed as Record<string, unknown>;
-        const overrides: ConfigOverrides = {};
-
-        assignCommonPluginOverrides(overrides, data, false);
-
-        if (
-            typeof data.idleTimeoutSeconds === "number" &&
-            Number.isFinite(data.idleTimeoutSeconds) &&
-            data.idleTimeoutSeconds > 0
-        ) {
-            overrides.idleTimeoutSeconds = data.idleTimeoutSeconds;
-        }
-
-        if (
-            typeof data.watchdogTimeoutSeconds === "number" &&
-            Number.isInteger(data.watchdogTimeoutSeconds) &&
-            data.watchdogTimeoutSeconds > 0
-        ) {
-            overrides.watchdogTimeoutSeconds = data.watchdogTimeoutSeconds;
-        }
-
-        if (
-            typeof data.subagentTtlSeconds === "number" &&
-            Number.isInteger(data.subagentTtlSeconds) &&
-            data.subagentTtlSeconds > 0
-        ) {
-            overrides.subagentTtlSeconds = data.subagentTtlSeconds;
-        }
-
-        if (
-            typeof data.notifyMinSeconds === "number" &&
-            Number.isInteger(data.notifyMinSeconds) &&
-            data.notifyMinSeconds > 0
-        ) {
-            overrides.notifyMinSeconds = data.notifyMinSeconds;
-        }
-
-        return overrides;
-    } catch {
-        return {};
-    }
-}
-
-/**
- * Extracts only explicitly and validly configured AGY_DISCORD_* overrides from an environment map.
- */
-export function parseConfigOverridesFromEnv(env: NodeJS.ProcessEnv = process.env): ConfigOverrides {
-    const overrides: ConfigOverrides = {};
-
-    assignCommonPluginOverrides(
-        overrides,
-        {
-            clientId: env.AGY_DISCORD_CLIENT_ID,
-            privacyProfile: env.AGY_DISCORD_PRIVACY_PROFILE,
-            privacyMode: env.AGY_DISCORD_PRIVACY_MODE,
-            showRepoButton: env.AGY_DISCORD_SHOW_REPO_BUTTON,
-            techStackIcons: env.AGY_DISCORD_TECH_STACK_ICONS,
-            techStackIconSlot: env.AGY_DISCORD_TECH_STACK_ICON_SLOT,
-            showBranchUrl: env.AGY_DISCORD_SHOW_BRANCH_URL,
-            customButtonLabel: env.AGY_DISCORD_CUSTOM_BUTTON_LABEL,
-            customButtonUrl: env.AGY_DISCORD_CUSTOM_BUTTON_URL,
-            webhookUrl: env.AGY_DISCORD_WEBHOOK_URL
-        },
-        true
-    );
-
-    const idleTimeoutSeconds = parseOptionalPositiveInt(env.AGY_DISCORD_IDLE_TIMEOUT);
-    if (idleTimeoutSeconds !== undefined) {
-        overrides.idleTimeoutSeconds = idleTimeoutSeconds;
-    }
-
-    const watchdogTimeoutSeconds = parseOptionalPositiveInt(env.AGY_DISCORD_WATCHDOG_TIMEOUT);
-    if (watchdogTimeoutSeconds !== undefined) {
-        overrides.watchdogTimeoutSeconds = watchdogTimeoutSeconds;
-    }
-
-    const subagentTtlSeconds = parseOptionalPositiveInt(env.AGY_DISCORD_SUBAGENT_TTL);
-    if (subagentTtlSeconds !== undefined) {
-        overrides.subagentTtlSeconds = subagentTtlSeconds;
-    }
-
-    const notifyMinSeconds = parseOptionalPositiveInt(env.AGY_DISCORD_NOTIFY_MIN_SECONDS);
-    if (notifyMinSeconds !== undefined) {
-        overrides.notifyMinSeconds = notifyMinSeconds;
-    }
-
-    return overrides;
-}
-
-const WORKSPACE_OVERRIDE_KEYS = [
-    "privacyProfile",
-    "privacyMode",
-    "idleTimeoutSeconds",
-    "showRepoButton",
-    "techStackIcons",
-    "techStackIconSlot",
-    "showBranchUrl",
-    "customButtonLabel",
-    "customButtonUrl",
-    "notifyMinSeconds"
-] as const;
-
-/**
- * Filters config overrides to fields allowed at the workspace (.agents/discord-rpc.json) scope.
- */
-export function toWorkspaceOverrides(overrides: ConfigOverrides): Partial<PluginConfig> {
-    const result: Partial<PluginConfig> = {};
-    for (const key of WORKSPACE_OVERRIDE_KEYS) {
-        const value = overrides[key];
-        if (value !== undefined) {
-            (result as Record<string, unknown>)[key] = value;
-        }
-    }
-    return result;
-}
-
-export function toPluginOverrides(overrides: ConfigOverrides): Partial<PluginConfig> {
-    const result = toWorkspaceOverrides(overrides);
-    if (overrides.clientId !== undefined) {
-        result.clientId = overrides.clientId;
-    }
-    if (overrides.webhookUrl !== undefined) {
-        result.webhookUrl = overrides.webhookUrl;
-    }
-    return result;
+    return loadConfigFileStrict(filePath).overrides;
 }
 
 /**
@@ -350,4 +188,116 @@ export function resolveWorkspaceConfig(params: {
         ...workspaceOverrides,
         ...(envOverrides ?? {})
     };
+}
+
+/**
+ * Watches the user's global config directory using `fs.watch` + canonical SHA-256 deduplication,
+ * safely preserving prior valid configuration if an editor writes incomplete/malformed JSON.
+ */
+export class GlobalConfigWatcher {
+    public readonly globalConfigPath: string;
+    private readonly debounceMs: number;
+    private readonly onChange: (globalConfig: Partial<PluginConfig>) => void;
+    private readonly onWarning?: (message: string) => void;
+    private readonly tracker = new ConfigFingerprintTracker();
+
+    private watcher: fs.FSWatcher | null = null;
+    private debounceTimer: ReturnType<typeof setTimeout> | null = null;
+
+    constructor(options: GlobalConfigWatcherOptions) {
+        this.globalConfigPath = path.resolve(options.globalConfigPath ?? getGlobalConfigPath());
+        this.debounceMs =
+            typeof options.debounceMs === "number" && Number.isFinite(options.debounceMs) && options.debounceMs >= 0
+                ? options.debounceMs
+                : DEFAULT_WATCH_DEBOUNCE_MS;
+        this.onChange = options.onChange;
+        this.onWarning = options.onWarning;
+    }
+
+    public start(): void {
+        if (this.watcher) {
+            return;
+        }
+
+        const initial = loadConfigFileStrict(this.globalConfigPath);
+        this.tracker.setBaseline(initial.ok ? toPluginOverrides(initial.overrides) : {});
+
+        const watchDir = resolveSafeWatchDir(path.dirname(this.globalConfigPath));
+        const targetBasename = path.basename(this.globalConfigPath);
+
+        try {
+            if (!fs.existsSync(watchDir)) {
+                return;
+            }
+            const watcher = fs.watch(watchDir, { persistent: false }, (_eventType, filename) => {
+                if (!matchesWatchedFilename(filename, targetBasename)) {
+                    return;
+                }
+                this.scheduleReload();
+            });
+            watcher.on("error", () => {
+                this.onWarning?.("Global config directory watcher encountered an error; stopping watcher.");
+                this.stop();
+            });
+            this.watcher = watcher;
+        } catch {
+            // Degrade cleanly when the parent directory does not exist or cannot be watched.
+        }
+    }
+
+    public stop(): void {
+        if (this.debounceTimer) {
+            clearTimeout(this.debounceTimer);
+            this.debounceTimer = null;
+        }
+        if (this.watcher) {
+            try {
+                this.watcher.close();
+            } catch {
+                // Ignore close errors during teardown.
+            }
+            this.watcher = null;
+        }
+    }
+
+    private scheduleReload(): void {
+        if (!this.watcher) {
+            return;
+        }
+        if (this.debounceTimer) {
+            clearTimeout(this.debounceTimer);
+        }
+        this.debounceTimer = setTimeout(() => {
+            this.debounceTimer = null;
+            if (!this.watcher) {
+                return;
+            }
+            this.handleReload();
+        }, this.debounceMs);
+        this.debounceTimer.unref?.();
+    }
+
+    private handleReload(): void {
+        const loaded = loadConfigFileStrict(this.globalConfigPath);
+        if (loaded.missing) {
+            const result = this.tracker.checkAndUpdate({});
+            if (result.changed) {
+                this.onChange({});
+            }
+            return;
+        }
+
+        if (!loaded.ok) {
+            this.onWarning?.(
+                `Ignoring malformed or incomplete global config (${path.basename(this.globalConfigPath)}); keeping previous configuration.`
+            );
+            return;
+        }
+
+        const pluginOverrides = toPluginOverrides(loaded.overrides);
+        const result = this.tracker.checkAndUpdate(pluginOverrides);
+        if (result.changed) {
+            this.onChange(pluginOverrides);
+        }
+    }
 }

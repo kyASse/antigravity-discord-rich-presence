@@ -4,15 +4,34 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
+    CONFIG_SCHEMA,
+    ConfigFingerprintTracker,
+    GLOBAL_PLUGIN_OVERRIDE_KEYS,
+    GlobalConfigWatcher,
+    WORKSPACE_OVERRIDE_KEYS,
+    computeConfigFingerprint,
     getGlobalConfigPath,
     getWorkspaceConfigPath,
     loadConfigFile,
+    loadConfigFileStrict,
+    parseConfigObject,
     parseConfigOverridesFromEnv,
+    toPluginOverrides,
     toWorkspaceOverrides,
     loadDaemonConfig,
     resolveWorkspaceConfig
 } from "../src/config";
-import { DEFAULT_CONFIG, DEFAULT_SUBAGENT_TTL_MS } from "../src/types";
+import { DEFAULT_CONFIG, DEFAULT_SUBAGENT_TTL_MS, type PluginConfig } from "../src/types";
+
+async function waitForCondition(predicate: () => boolean, timeoutMs = 2500): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    while (!predicate()) {
+        if (Date.now() >= deadline) {
+            throw new Error(`Timed out after ${timeoutMs}ms waiting for condition`);
+        }
+        await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+}
 
 describe("Persistent Config Loader", () => {
     it("resolves canonical global and workspace config file paths", () => {
@@ -369,6 +388,221 @@ describe("Persistent Config Loader", () => {
             });
             assert.equal(resolvedEnv.webhookUrl, "https://discord.com/api/webhooks/222/env-token");
             assert.equal(resolvedEnv.notifyMinSeconds, 90);
+        } finally {
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+    });
+
+    it("derives SSOT schema keys and enforces global-only scope for logEnabled", () => {
+        const schemaKeys = Object.keys(CONFIG_SCHEMA);
+        assert.equal(schemaKeys.length, 15);
+        assert.equal(CONFIG_SCHEMA.logEnabled.scope, "global");
+        assert.equal(CONFIG_SCHEMA.clientId.scope, "daemon");
+        assert.equal(CONFIG_SCHEMA.privacyProfile.scope, "workspace");
+
+        assert.equal(WORKSPACE_OVERRIDE_KEYS.includes("logEnabled" as never), false);
+        assert.equal(WORKSPACE_OVERRIDE_KEYS.includes("webhookUrl" as never), false);
+        assert.equal(WORKSPACE_OVERRIDE_KEYS.includes("clientId" as never), false);
+        assert.equal(WORKSPACE_OVERRIDE_KEYS.length, 10);
+
+        assert.equal(GLOBAL_PLUGIN_OVERRIDE_KEYS.includes("logEnabled"), true);
+        assert.equal(GLOBAL_PLUGIN_OVERRIDE_KEYS.includes("webhookUrl"), true);
+        assert.equal(GLOBAL_PLUGIN_OVERRIDE_KEYS.includes("clientId"), true);
+        assert.equal(GLOBAL_PLUGIN_OVERRIDE_KEYS.includes("watchdogTimeoutSeconds" as never), false);
+        assert.equal(GLOBAL_PLUGIN_OVERRIDE_KEYS.includes("subagentTtlSeconds" as never), false);
+        assert.equal(GLOBAL_PLUGIN_OVERRIDE_KEYS.length, 13);
+
+        assert.deepEqual(
+            toWorkspaceOverrides({ logEnabled: false, clientId: "123", privacyProfile: "showcase" }),
+            { privacyProfile: "showcase" }
+        );
+        assert.deepEqual(
+            toPluginOverrides({
+                logEnabled: false,
+                clientId: "123",
+                watchdogTimeoutSeconds: 900,
+                privacyProfile: "showcase"
+            }),
+            { logEnabled: false, clientId: "123", privacyProfile: "showcase" }
+        );
+
+        assert.deepEqual(
+            parseConfigObject({ logEnabled: false, privacyProfile: "stealth", unknownKey: "ignored" }),
+            { logEnabled: false, privacyProfile: "stealth", privacyMode: true }
+        );
+        assert.deepEqual(parseConfigObject({ logEnabled: "false" }), {});
+
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "config-log-enabled-"));
+        try {
+            const globalPath = path.join(tmpDir, "global.json");
+            const workspaceDir = path.join(tmpDir, "workspace");
+            const workspaceConfigPath = getWorkspaceConfigPath(workspaceDir);
+            fs.mkdirSync(path.dirname(workspaceConfigPath), { recursive: true });
+
+            fs.writeFileSync(globalPath, JSON.stringify({ logEnabled: false }), "utf-8");
+            fs.writeFileSync(workspaceConfigPath, JSON.stringify({ logEnabled: true }), "utf-8");
+
+            const loadedGlobal = loadDaemonConfig({ globalConfigPath: globalPath, env: {} });
+            assert.equal(loadedGlobal.config.logEnabled, false);
+            assert.equal(loadedGlobal.globalConfig.logEnabled, false);
+
+            const loadedEnvOverride = loadDaemonConfig({
+                globalConfigPath: globalPath,
+                env: { AGY_DISCORD_LOG_ENABLED: "1" }
+            });
+            assert.equal(loadedEnvOverride.config.logEnabled, true);
+            assert.equal(loadedEnvOverride.envOverrides.logEnabled, true);
+
+            // Workspace config must not override global logEnabled
+            fs.writeFileSync(globalPath, JSON.stringify({ logEnabled: true }), "utf-8");
+            fs.writeFileSync(workspaceConfigPath, JSON.stringify({ logEnabled: false }), "utf-8");
+            const baseGlobalTrue = loadDaemonConfig({ globalConfigPath: globalPath, env: {} });
+            const resolvedWs = resolveWorkspaceConfig({
+                baseConfig: baseGlobalTrue.config,
+                cwd: workspaceDir,
+                envOverrides: baseGlobalTrue.envOverrides
+            });
+            assert.equal(resolvedWs.logEnabled, true);
+        } finally {
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+    });
+
+    it("loadConfigFileStrict distinguishes missing files from malformed JSON and non-objects", () => {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "config-strict-test-"));
+        try {
+            assert.deepEqual(loadConfigFileStrict(path.join(tmpDir, "missing.json")), {
+                ok: false,
+                missing: true,
+                overrides: {}
+            });
+
+            const emptyPath = path.join(tmpDir, "empty.json");
+            fs.writeFileSync(emptyPath, "", "utf-8");
+            assert.deepEqual(loadConfigFileStrict(emptyPath), { ok: false, overrides: {} });
+
+            const badPath = path.join(tmpDir, "bad.json");
+            fs.writeFileSync(badPath, "{bad", "utf-8");
+            assert.deepEqual(loadConfigFileStrict(badPath), { ok: false, overrides: {} });
+
+            const arrayPath = path.join(tmpDir, "arr.json");
+            fs.writeFileSync(arrayPath, "[1, 2]", "utf-8");
+            assert.deepEqual(loadConfigFileStrict(arrayPath), { ok: false, overrides: {} });
+
+            const validPath = path.join(tmpDir, "valid.json");
+            fs.writeFileSync(validPath, JSON.stringify({ logEnabled: false, idleTimeoutSeconds: 45 }), "utf-8");
+            assert.deepEqual(loadConfigFileStrict(validPath), {
+                ok: true,
+                overrides: { logEnabled: false, idleTimeoutSeconds: 45 }
+            });
+        } finally {
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+    });
+
+    it("computes key-order-invariant canonical SHA-256 config fingerprints and tracks changes", () => {
+        const hash1 = computeConfigFingerprint({ a: 1, b: { x: 2, y: 3 } });
+        const hash2 = computeConfigFingerprint({ b: { y: 3, x: 2 }, a: 1 });
+        const hashFromRaw = computeConfigFingerprint('{"b":{"y":3,"x":2},"a":1}');
+
+        assert.match(hash1, /^[a-f0-9]{64}$/);
+        assert.equal(hash1, hash2);
+        assert.equal(hash1, hashFromRaw);
+
+        const arrHash1 = computeConfigFingerprint({ list: [{ z: 1, a: 2 }, { y: 3, b: 4 }] });
+        const arrHash2 = computeConfigFingerprint({ list: [{ a: 2, z: 1 }, { b: 4, y: 3 }] });
+        assert.equal(arrHash1, arrHash2);
+
+        assert.equal(computeConfigFingerprint(""), "");
+        assert.equal(computeConfigFingerprint("   "), "");
+        assert.equal(computeConfigFingerprint("{bad"), "");
+        assert.equal(computeConfigFingerprint(null), "");
+        assert.equal(computeConfigFingerprint(undefined), "");
+
+        const tracker = new ConfigFingerprintTracker({ privacyProfile: "balanced" });
+        assert.equal(tracker.checkAndUpdate({ privacyProfile: "balanced" }).changed, false);
+        assert.equal(tracker.checkAndUpdate("{bad").changed, false);
+        assert.equal(tracker.checkAndUpdate({ privacyProfile: "stealth" }).changed, true);
+        assert.equal(tracker.checkAndUpdate({ privacyProfile: "stealth" }).changed, false);
+
+        tracker.markSelfWrite({ privacyProfile: "showcase" });
+        const selfRes = tracker.checkAndUpdate({ privacyProfile: "showcase" });
+        assert.equal(selfRes.changed, false);
+        assert.equal(selfRes.isSelfWrite, true);
+    });
+
+    it("GlobalConfigWatcher emits onChange on create/update, deduplicates canonical saves, preserves config on malformed JSON, and emits {} on delete", async () => {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "config-watcher-test-"));
+        const globalPath = path.join(tmpDir, "antigravity-discord-rpc.json");
+        const changes: Array<Partial<PluginConfig>> = [];
+        const warnings: string[] = [];
+
+        const watcher = new GlobalConfigWatcher({
+            globalConfigPath: globalPath,
+            debounceMs: 50,
+            onChange: (cfg) => changes.push(cfg),
+            onWarning: (msg) => warnings.push(msg)
+        });
+
+        try {
+            watcher.start();
+
+            // 1. Create file -> emits onChange
+            fs.writeFileSync(globalPath, JSON.stringify({ privacyProfile: "stealth", showRepoButton: false }), "utf-8");
+            await waitForCondition(() => changes.length === 1);
+            assert.deepEqual(changes[0], {
+                privacyProfile: "stealth",
+                privacyMode: true,
+                showRepoButton: false
+            });
+
+            // 2. Re-save with reordered keys & identical effective config -> suppressed
+            fs.writeFileSync(globalPath, JSON.stringify({ showRepoButton: false, privacyProfile: "stealth" }), "utf-8");
+            await new Promise((resolve) => setTimeout(resolve, 180));
+            assert.equal(changes.length, 1);
+
+            // 3. Review Focus #1: overwrite with malformed/truncated JSON -> warning, no onChange
+            fs.writeFileSync(globalPath, "{bad", "utf-8");
+            await waitForCondition(() => warnings.length >= 1);
+            await new Promise((resolve) => setTimeout(resolve, 120));
+            assert.equal(changes.length, 1);
+
+            // Empty truncated file -> warning, no onChange
+            const warningsBeforeEmpty = warnings.length;
+            fs.writeFileSync(globalPath, "", "utf-8");
+            await waitForCondition(() => warnings.length > warningsBeforeEmpty);
+            await new Promise((resolve) => setTimeout(resolve, 120));
+            assert.equal(changes.length, 1);
+
+            // 4. Subsequent valid changed JSON -> resumes emitting onChange
+            fs.writeFileSync(globalPath, JSON.stringify({ privacyProfile: "showcase", logEnabled: false }), "utf-8");
+            await waitForCondition(() => changes.length === 2);
+            assert.deepEqual(changes[1], {
+                privacyProfile: "showcase",
+                privacyMode: false,
+                logEnabled: false
+            });
+
+            // 5. Delete file -> emits onChange({})
+            fs.unlinkSync(globalPath);
+            await waitForCondition(() => changes.length === 3);
+            assert.deepEqual(changes[2], {});
+        } finally {
+            watcher.stop();
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+    });
+
+    it("GlobalConfigWatcher degrades safely when parent directory does not exist", () => {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "config-watcher-missing-dir-"));
+        try {
+            const missingParentConfig = path.join(tmpDir, "nonexistent-dir", "antigravity-discord-rpc.json");
+            const watcher = new GlobalConfigWatcher({
+                globalConfigPath: missingParentConfig,
+                onChange: () => {}
+            });
+            assert.doesNotThrow(() => watcher.start());
+            assert.doesNotThrow(() => watcher.stop());
         } finally {
             fs.rmSync(tmpDir, { recursive: true, force: true });
         }

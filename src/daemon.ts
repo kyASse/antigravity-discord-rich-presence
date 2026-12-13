@@ -1,16 +1,52 @@
+import crypto from "node:crypto";
 import { Client } from "@xhayper/discord-rpc";
+import { CircuitBreaker } from "./circuit-breaker.js";
+import {
+    GlobalConfigWatcher,
+    getGlobalConfigPath,
+    loadDaemonConfig,
+    parseConfigOverridesFromEnv,
+    toPluginOverrides
+} from "./config.js";
+import { IpcServer, probeSocketActive, sendIpcMessage } from "./ipc.js";
+import { DaemonLogger, resolveDefaultLogFilePath } from "./logger.js";
+import {
+    PidLockManager,
+    registerDaemonShutdownSignals,
+    resolveDefaultPidFilePath
+} from "./pid-lock.js";
 import { PresenceStateMachine } from "./state.js";
-import { IpcServer } from "./ipc.js";
 import {
     DEFAULT_CONFIG,
     PresenceStatus,
     decodeInitialPayload,
+    type CompletedTurnSummary,
     type HookPayload,
     type PresenceActivity,
     type PluginConfig
 } from "./types.js";
-import { loadDaemonConfig } from "./config.js";
-import { sendTaskCompletedWebhook } from "./webhook.js";
+import { sendTaskCompletedWebhookDetailed } from "./webhook.js";
+
+const MAX_WEBHOOK_BREAKERS = 16;
+
+/**
+ * Thrown by `RpcDaemon.start()` when another live daemon already owns the PID lock or IPC socket.
+ */
+export class DaemonAlreadyRunningError extends Error {
+    public readonly existingPid?: number;
+
+    constructor(existingPid?: number, message?: string) {
+        super(
+            message ??
+                (existingPid !== undefined
+                    ? `RPC daemon is already running (PID ${existingPid})`
+                    : "RPC daemon is already running")
+        );
+        this.name = "DaemonAlreadyRunningError";
+        this.existingPid = existingPid;
+        Object.setPrototypeOf(this, new.target.prototype);
+    }
+}
 
 export interface DaemonOptions {
     ipcPath?: string;
@@ -28,6 +64,11 @@ export interface DaemonOptions {
     onWatchdogExit?: () => void;
     webhookFetch?: typeof fetch;
     webhookTimeoutMs?: number;
+    pidFile?: string;
+    logFile?: string;
+    logger?: DaemonLogger;
+    globalConfigPath?: string;
+    enableGlobalConfigWatch?: boolean;
 }
 
 /**
@@ -53,8 +94,22 @@ export class RpcDaemon {
     private readonly hasCustomClient: boolean;
     private readonly webhookFetch?: typeof fetch;
     private readonly webhookTimeoutMs?: number;
+    private readonly logger: DaemonLogger;
+    private readonly hasConfiguredLogger: boolean;
+    private readonly pidLock: PidLockManager | null;
+    private readonly globalConfigPath: string;
+    private readonly enableGlobalConfigWatch: boolean;
+    private readonly envOverrides: Partial<PluginConfig>;
+    private readonly webhookBreakers = new Map<string, CircuitBreaker>();
 
     private rpcClient: Client;
+    private globalConfigWatcher: GlobalConfigWatcher | null = null;
+    private ownsPidLock = false;
+    private isBooting = false;
+    private liveIpcConversationsDuringBoot: Set<string> | null = null;
+    private hookChain: Promise<void> = Promise.resolve();
+    private connectPromise: Promise<void> | null = null;
+    private presenceChain: Promise<void> = Promise.resolve();
     private _isConnected = false;
     private isConnecting = false;
     private isStopping = false;
@@ -75,19 +130,44 @@ export class RpcDaemon {
         this.config = config;
         this.webhookFetch = options.webhookFetch;
         this.webhookTimeoutMs = options.webhookTimeoutMs;
+        this.envOverrides = options.env
+            ? toPluginOverrides(parseConfigOverridesFromEnv(options.env))
+            : {};
+        const trimmedLogFile = options.logFile?.trim();
+        this.hasConfiguredLogger = Boolean(options.logger || trimmedLogFile);
+        this.globalConfigPath = options.globalConfigPath ?? getGlobalConfigPath();
+        this.enableGlobalConfigWatch = Boolean(options.enableGlobalConfigWatch);
+
+        const trimmedPidFile = options.pidFile?.trim();
+        this.pidLock = trimmedPidFile ? new PidLockManager({ pidFile: trimmedPidFile }) : null;
+
+        const initialLogEnabled =
+            this.envOverrides.logEnabled ??
+            options.globalConfig?.logEnabled ??
+            config.logEnabled ??
+            DEFAULT_CONFIG.logEnabled ??
+            true;
+        this.logger = options.logger
+            ? options.logger
+            : trimmedLogFile
+              ? new DaemonLogger({ logFile: trimmedLogFile, silent: !initialLogEnabled })
+              : new DaemonLogger({ silent: true });
+
         this.stateMachine = new PresenceStateMachine(this.config, {
             subagentTtlMs: options.subagentTtlMs,
             env: options.env,
             globalConfig: options.globalConfig,
             enableWorkspaceConfig: options.enableWorkspaceConfig,
+            onGitCircuitOpen: (workspaceKey) => {
+                this.logger.warn(
+                    `Git probe circuit breaker opened for workspace ${workspaceKey}; cooling down`
+                );
+            },
             onTurnCompleted: (summary) => {
                 if (this.isStopping || !summary.webhookUrl) {
                     return;
                 }
-                void sendTaskCompletedWebhook(summary, {
-                    fetchImpl: this.webhookFetch,
-                    timeoutMs: this.webhookTimeoutMs
-                }).catch(() => {});
+                void this.dispatchWebhook(summary);
             }
         });
         this.ipcServer = new IpcServer(options.ipcPath);
@@ -150,16 +230,25 @@ export class RpcDaemon {
 
         const onConnect = () => {
             if (this.rpcClient !== client) return;
+            const wasDisconnected = !this._isConnected;
             this._isConnected = true;
             this.reconnectAttempt = 0;
             this.clearReconnectTimer();
+            if (wasDisconnected) {
+                this.logger.info("Connected to Discord RPC");
+            }
         };
 
-        const onDisconnect = () => {
+        const onDisconnect = (err?: unknown) => {
             if (this.rpcClient !== client) return;
+            const wasConnected = this._isConnected;
             this._isConnected = false;
             this.lastSentSignature = undefined;
             if (!this.isStopping) {
+                if (wasConnected) {
+                    const detail = err instanceof Error ? `: ${err.message}` : "";
+                    this.logger.warn(`Disconnected from Discord RPC${detail}; scheduling reconnect`);
+                }
                 this.scheduleReconnect();
             }
         };
@@ -181,35 +270,58 @@ export class RpcDaemon {
     /**
      * Connects to local Discord RPC socket defensively.
      */
-    private async connectDiscord(): Promise<void> {
-        if (this._isConnected || this.isConnecting || this.isStopping) return;
+    private connectDiscord(): Promise<void> {
+        if (this._isConnected || this.isStopping) {
+            return Promise.resolve();
+        }
+        if (this.connectPromise) {
+            return this.connectPromise;
+        }
+
         this.isConnecting = true;
         this.clearReconnectTimer();
 
-        try {
-            if (!this.hasCustomClient && this.reconnectAttempt > 0) {
-                this.detachRpcClientEvents(this.rpcClient);
-                try {
-                    if (this.rpcClient?.destroy) {
-                        await this.rpcClient.destroy();
+        this.connectPromise = (async () => {
+            try {
+                const wasReconnect = this.reconnectAttempt > 0;
+                if (!this.hasCustomClient && this.reconnectAttempt > 0) {
+                    this.detachRpcClientEvents(this.rpcClient);
+                    try {
+                        if (this.rpcClient?.destroy) {
+                            await this.rpcClient.destroy();
+                        }
+                    } catch {
+                        // ignore
                     }
-                } catch {
-                    // ignore
+                    this.rpcClient = this.createNewClient();
+                    this.setupRpcClientEvents();
                 }
-                this.rpcClient = this.createNewClient();
-                this.setupRpcClientEvents();
-            }
 
-            await this.rpcClient.login();
-            this._isConnected = true;
-            this.reconnectAttempt = 0;
-            this.clearReconnectTimer();
-        } catch {
-            this._isConnected = false;
-            this.scheduleReconnect();
-        } finally {
-            this.isConnecting = false;
-        }
+                await this.rpcClient.login();
+                if (this.isStopping) {
+                    try {
+                        await this.rpcClient.destroy?.();
+                    } catch {
+                        // ignore
+                    }
+                    return;
+                }
+                this._isConnected = true;
+                this.reconnectAttempt = 0;
+                this.clearReconnectTimer();
+                this.logger.info(wasReconnect ? "Reconnected to Discord RPC" : "Connected to Discord RPC");
+            } catch (err) {
+                this._isConnected = false;
+                const errMsg = err instanceof Error ? err.message : String(err ?? "unknown error");
+                this.logger.warn(`Discord RPC login failed: ${errMsg}`);
+                this.scheduleReconnect();
+            } finally {
+                this.isConnecting = false;
+                this.connectPromise = null;
+            }
+        })();
+
+        return this.connectPromise;
     }
 
     private scheduleReconnect(): void {
@@ -248,39 +360,304 @@ export class RpcDaemon {
         }
     }
 
+    private getWebhookBreaker(urlHash: string): CircuitBreaker {
+        const existing = this.webhookBreakers.get(urlHash);
+        if (existing) {
+            // Refresh insertion order so the oldest unused target is evicted at capacity.
+            this.webhookBreakers.delete(urlHash);
+            this.webhookBreakers.set(urlHash, existing);
+            return existing;
+        }
+        if (this.webhookBreakers.size >= MAX_WEBHOOK_BREAKERS) {
+            const oldestKey = this.webhookBreakers.keys().next().value;
+            if (oldestKey !== undefined) {
+                this.webhookBreakers.delete(oldestKey);
+            }
+        }
+        const breaker = new CircuitBreaker();
+        this.webhookBreakers.set(urlHash, breaker);
+        return breaker;
+    }
+
+    private async dispatchWebhook(summary: CompletedTurnSummary): Promise<void> {
+        const webhookUrl = summary.webhookUrl?.trim();
+        if (!webhookUrl || this.isStopping) {
+            return;
+        }
+
+        const urlHash = crypto.createHash("sha256").update(webhookUrl, "utf8").digest("hex");
+        const shortHash = urlHash.slice(0, 12);
+        const breaker = this.getWebhookBreaker(urlHash);
+
+        if (!breaker.canAttempt()) {
+            this.logger.info(`Skipping webhook delivery (${shortHash}): circuit breaker open`);
+            return;
+        }
+
+        try {
+            const result = await sendTaskCompletedWebhookDetailed(summary, {
+                fetchImpl: this.webhookFetch,
+                timeoutMs: this.webhookTimeoutMs
+            });
+            if (result.ok) {
+                breaker.recordSuccess();
+                return;
+            }
+
+            const wasOpen = breaker.getSnapshot().open;
+            breaker.recordFailure(result.reason ?? "http_error");
+            const snapshot = breaker.getSnapshot();
+            const statusText = result.statusCode !== undefined ? ` status=${result.statusCode}` : "";
+            const openText =
+                !wasOpen && snapshot.open
+                    ? `; circuit opened for ${Math.ceil(snapshot.remainingMs / 1000)}s`
+                    : "";
+            this.logger.warn(
+                `Webhook delivery failed (${shortHash}): reason=${result.reason ?? "unknown"}${statusText} failures=${snapshot.failCount}${openText}`
+            );
+        } catch {
+            breaker.recordFailure("network_error");
+            this.logger.warn(`Webhook delivery failed (${shortHash}): reason=network_error`);
+        }
+    }
+
+    private isAddrInUseError(err: unknown): boolean {
+        if (!err || typeof err !== "object") {
+            return false;
+        }
+        const code = (err as { code?: unknown }).code;
+        const message = (err as { message?: unknown }).message;
+        return (
+            code === "EADDRINUSE" ||
+            (typeof message === "string" && message.includes("EADDRINUSE"))
+        );
+    }
+
+    private async forwardInitialPayloadAndYield(
+        initialPayload: HookPayload | null,
+        existingPid?: number,
+        reasonDetail?: string
+    ): Promise<never> {
+        if (initialPayload) {
+            try {
+                await sendIpcMessage(initialPayload, 200, this.ipcServer.path);
+            } catch {
+                // Best-effort forwarding to active sibling daemon
+            }
+        }
+        const pidLabel = existingPid !== undefined ? `PID ${existingPid}` : "active IPC owner";
+        const suffix = reasonDetail ? ` (${reasonDetail})` : "";
+        this.logger.info(
+            `[boot] Another RPC daemon is already running (${pidLabel})${suffix}; yielding.`
+        );
+        await this.logger.flushAsync();
+        this.logger.flush();
+        throw new DaemonAlreadyRunningError(existingPid);
+    }
+
+    private async claimLockAndBindIpc(initialPayload: HookPayload | null): Promise<void> {
+        this.ipcServer.onMessage = async (payload: HookPayload) => {
+            if (this.liveIpcConversationsDuringBoot) {
+                this.liveIpcConversationsDuringBoot.add(payload.conversationId || "default");
+            }
+            const task = this.handlePayload(payload);
+            if (!this.isBooting) {
+                await task;
+            } else {
+                task.catch((err) => {
+                    const msg = err instanceof Error ? err.message : String(err ?? "unknown error");
+                    this.logger.warn(`Failed to handle boot IPC payload: ${msg}`);
+                });
+            }
+        };
+
+        if (!this.pidLock) {
+            await this.ipcServer.start();
+            return;
+        }
+
+        const claim = await this.pidLock.claimOwnership({
+            probeIpc: () => probeSocketActive(this.ipcServer.path, 50)
+        });
+
+        if (claim.reason === "security_error") {
+            this.logger.error("Refusing to start RPC daemon due to unsafe PID lock path");
+            this.logger.flush();
+            throw new Error(`Refusing unsafe PID lockfile path: ${this.pidLock.pidFile}`);
+        }
+
+        if (claim.reason === "already_running") {
+            await this.forwardInitialPayloadAndYield(initialPayload, claim.existingPid);
+        }
+
+        if (claim.reason === "unresponsive_pid") {
+            try {
+                await this.ipcServer.start();
+            } catch (err) {
+                if (this.isAddrInUseError(err)) {
+                    await this.forwardInitialPayloadAndYield(
+                        initialPayload,
+                        claim.existingPid,
+                        "IPC arbitration"
+                    );
+                }
+                throw err;
+            }
+
+            this.logger.warn(
+                `Reclaiming stale PID lock from unresponsive PID ${claim.existingPid ?? "unknown"} after binding IPC`
+            );
+            const forced = await this.pidLock.claimOwnership({ forceOverwriteStale: true });
+            if (!forced.acquired) {
+                await this.ipcServer.stop();
+                this.logger.error("Refusing to start RPC daemon due to unsafe PID lock path");
+                this.logger.flush();
+                throw new Error(`Refusing unsafe PID lockfile path: ${this.pidLock.pidFile}`);
+            }
+            this.ownsPidLock = true;
+            return;
+        }
+
+        this.ownsPidLock = true;
+        try {
+            await this.ipcServer.start();
+        } catch (err) {
+            this.pidLock.releaseOwnership();
+            this.ownsPidLock = false;
+            if (this.isAddrInUseError(err)) {
+                await this.forwardInitialPayloadAndYield(
+                    initialPayload,
+                    undefined,
+                    "concurrent bind race"
+                );
+            }
+            throw err;
+        }
+    }
+
+    private startGlobalConfigWatcher(): void {
+        if (!this.enableGlobalConfigWatch || this.isStopping) {
+            return;
+        }
+        this.stopGlobalConfigWatcher();
+        this.globalConfigWatcher = new GlobalConfigWatcher({
+            globalConfigPath: this.globalConfigPath,
+            onChange: (newGlobal) => {
+                if (this.isStopping) {
+                    return;
+                }
+                const effectiveLogEnabled =
+                    this.envOverrides.logEnabled ??
+                    newGlobal.logEnabled ??
+                    DEFAULT_CONFIG.logEnabled ??
+                    true;
+                if (this.hasConfiguredLogger) {
+                    this.logger.setSilent(!effectiveLogEnabled);
+                }
+                const refreshed = this.stateMachine.updateGlobalConfig(newGlobal);
+                if (this.stateMachine.getCurrentStatus() === PresenceStatus.WAITING_REVIEW) {
+                    this.resetIdleTimer();
+                }
+                this.logger.info("Reloaded global configuration");
+                this.schedulePresenceUpdate(refreshed);
+            },
+            onWarning: (message) => {
+                this.logger.warn(message);
+            }
+        });
+        this.globalConfigWatcher.start();
+    }
+
+    private stopGlobalConfigWatcher(): void {
+        if (this.globalConfigWatcher) {
+            this.globalConfigWatcher.stop();
+            this.globalConfigWatcher = null;
+        }
+    }
+
+    private enqueueHookTask<T>(task: () => Promise<T>): Promise<T> {
+        const run = this.hookChain.then(task, task);
+        this.hookChain = run.then(
+            () => undefined,
+            () => undefined
+        );
+        return run;
+    }
+
     /**
      * Starts the IPC server and connects to Discord RPC.
      */
     public async start(): Promise<void> {
         this.isStopping = false;
+        this.ownsPidLock = false;
+        this.isBooting = true;
 
         const rawInitialPayload = process.env.AGY_INITIAL_PAYLOAD;
         delete process.env.AGY_INITIAL_PAYLOAD;
         const initialPayload = decodeInitialPayload(rawInitialPayload);
 
-        // Warm up git metadata cache so subsequent hook processing does not block timers
         try {
-            await this.stateMachine.handleHook({ event: "Init", isSubagent: true, conversationId: "__init__" });
-        } catch {
-            // ignore
-        }
+            this.liveIpcConversationsDuringBoot = new Set<string>();
+            try {
+                await this.claimLockAndBindIpc(initialPayload);
+                if (this.isStopping) {
+                    await this.ipcServer.stop();
+                    if (this.ownsPidLock) {
+                        this.pidLock?.releaseOwnership();
+                        this.ownsPidLock = false;
+                    }
+                    return;
+                }
+                this.logger.info("[boot] Starting RPC daemon");
 
-        if (initialPayload) {
-            await this.applyHookToState(initialPayload);
-        } else {
-            this.resetWatchdogTimer(this.stateMachine.getCurrentStatus());
-        }
+                // Warm up git metadata cache sequentially so concurrent boot hooks share one git probe
+                try {
+                    await this.enqueueHookTask(() =>
+                        this.stateMachine.handleHook({ event: "Init", isSubagent: true, conversationId: "__init__" })
+                    );
+                } catch {
+                    // ignore
+                }
 
-        this.ipcServer.onMessage = async (payload: HookPayload) => {
-            await this.handlePayload(payload);
-        };
-        await this.ipcServer.start();
+                if (this.isStopping) {
+                    return;
+                }
 
-        await this.connectDiscord();
+                if (initialPayload) {
+                    const convKey = initialPayload.conversationId || "default";
+                    if (!this.liveIpcConversationsDuringBoot.has(convKey)) {
+                        await this.applyHookToState(initialPayload);
+                    }
+                } else if (this.liveIpcConversationsDuringBoot.size === 0) {
+                    this.resetWatchdogTimer(this.stateMachine.getCurrentStatus());
+                }
+            } finally {
+                this.liveIpcConversationsDuringBoot = null;
+            }
 
-        if (this._isConnected && this.stateMachine.getCurrentStatus() !== PresenceStatus.STOPPED && !this.lastSentSignature) {
-            this.lastUpdateTime = Date.now();
-            await this.reSyncPresence();
+            if (this.isStopping) {
+                return;
+            }
+
+            await this.connectDiscord();
+            await this.hookChain;
+            await this.presenceChain;
+
+            if (
+                !this.isStopping &&
+                this._isConnected &&
+                this.stateMachine.getCurrentStatus() !== PresenceStatus.STOPPED
+            ) {
+                const currentActivity = this.stateMachine.getCurrentActivity();
+                if (this.computeSignature(currentActivity) !== this.lastSentSignature) {
+                    this.lastUpdateTime = Date.now();
+                    await this.sendPresenceToDiscord(currentActivity);
+                }
+            }
+
+            this.startGlobalConfigWatcher();
+        } finally {
+            this.isBooting = false;
         }
     }
 
@@ -288,7 +665,12 @@ export class RpcDaemon {
      * Gracefully stops the daemon, clears Discord Rich Presence, and shuts down IPC.
      */
     public async stop(): Promise<void> {
+        const alreadyStopping = this.isStopping;
         this.isStopping = true;
+        if (!alreadyStopping) {
+            this.logger.info("Stopping RPC daemon");
+        }
+        this.stopGlobalConfigWatcher();
         this.clearWatchdogTimer();
         this.clearReconnectTimer();
         this.clearIdleTimer();
@@ -315,6 +697,14 @@ export class RpcDaemon {
         this.lastSentSignature = undefined;
 
         await this.ipcServer.stop();
+        if (this.ownsPidLock) {
+            this.pidLock?.releaseOwnership();
+            this.ownsPidLock = false;
+        }
+        if (this.hasConfiguredLogger) {
+            await this.logger.flushAsync();
+            this.logger.flush();
+        }
     }
 
     private syncLifecycleTimers(status: PresenceStatus): void {
@@ -329,17 +719,19 @@ export class RpcDaemon {
     /**
      * Applies an incoming Antigravity lifecycle hook event to internal state and watchdog timers.
      */
-    private async applyHookToState(payload: HookPayload): Promise<PresenceActivity | null> {
-        // Clear idle countdown if active work has resumed
-        if (payload.event === "PreInvocation" || payload.event === "PreToolUse") {
-            this.clearIdleTimer();
-        }
+    private applyHookToState(payload: HookPayload): Promise<PresenceActivity | null> {
+        return this.enqueueHookTask(async () => {
+            // Clear idle countdown if active work has resumed
+            if (payload.event === "PreInvocation" || payload.event === "PreToolUse") {
+                this.clearIdleTimer();
+            }
 
-        const activity = await this.stateMachine.handleHook(payload);
-        const currentStatus = this.stateMachine.getCurrentStatus();
-        this.syncLifecycleTimers(currentStatus);
-        this.resetSubagentReaperTimer();
-        return activity;
+            const activity = await this.stateMachine.handleHook(payload);
+            const currentStatus = this.stateMachine.getCurrentStatus();
+            this.syncLifecycleTimers(currentStatus);
+            this.resetSubagentReaperTimer();
+            return activity;
+        });
     }
 
     /**
@@ -398,10 +790,25 @@ export class RpcDaemon {
     /**
      * Sends the formatted presence payload to Discord RPC client.
      */
-    private async sendPresenceToDiscord(activity: PresenceActivity | null): Promise<void> {
+    private sendPresenceToDiscord(activity: PresenceActivity | null): Promise<void> {
+        const run = this.presenceChain.then(
+            () => this.sendPresenceToDiscordNow(activity),
+            () => this.sendPresenceToDiscordNow(activity)
+        );
+        this.presenceChain = run.then(
+            () => undefined,
+            () => undefined
+        );
+        return run;
+    }
+
+    private async sendPresenceToDiscordNow(activity: PresenceActivity | null): Promise<void> {
+        if (this.isStopping) {
+            return;
+        }
         if (!this._isConnected) {
             await this.connectDiscord();
-            if (!this._isConnected) return;
+            if (this.isStopping || !this._isConnected) return;
         }
 
         const signature = this.computeSignature(activity);
@@ -439,9 +846,11 @@ export class RpcDaemon {
             }
             this.lastUpdateTime = Date.now();
             this.lastSentSignature = signature;
-        } catch {
+        } catch (err) {
             this._isConnected = false;
             this.lastSentSignature = undefined;
+            const errMsg = err instanceof Error ? err.message : String(err ?? "unknown error");
+            this.logger.warn(`Failed to update Discord Rich Presence: ${errMsg}`);
             this.scheduleReconnect();
         }
     }
@@ -457,6 +866,7 @@ export class RpcDaemon {
         this.watchdogTimer = setTimeout(async () => {
             this.watchdogTimer = null;
             if (this.isStopping) return;
+            this.logger.info("Inactivity watchdog triggered; shutting down daemon");
             try {
                 await this.stop();
             } catch {
@@ -555,27 +965,42 @@ const isDirectRun = Boolean(
 );
 
 if (isDirectRun) {
-    const loaded = loadDaemonConfig();
+    const globalConfigPath = getGlobalConfigPath();
+    const loaded = loadDaemonConfig({ env: process.env, globalConfigPath });
+    const pidFile = resolveDefaultPidFilePath({ env: process.env });
+    const logFile = resolveDefaultLogFilePath({ env: process.env });
+
     const daemon = new RpcDaemon(loaded.config, {
         watchdogMs: loaded.watchdogMs,
         subagentTtlMs: loaded.subagentTtlMs,
         env: process.env,
         globalConfig: loaded.globalConfig,
+        pidFile,
+        logFile,
+        globalConfigPath,
+        enableGlobalConfigWatch: true,
         onWatchdogExit: () => process.exit(0)
     });
-    daemon.start().catch((err) => {
-        console.error("Failed to start RPC daemon:", err);
-        process.exit(1);
-    });
 
+    let disposeSignals: () => void = () => {};
     let isShuttingDown = false;
     const shutdown = async () => {
         if (isShuttingDown) return;
         isShuttingDown = true;
+        disposeSignals();
         await daemon.stop();
         process.exit(0);
     };
 
-    process.on("SIGINT", shutdown);
-    process.on("SIGTERM", shutdown);
+    disposeSignals = registerDaemonShutdownSignals(shutdown);
+
+    daemon.start().catch((err) => {
+        disposeSignals();
+        if (err instanceof DaemonAlreadyRunningError) {
+            process.exit(0);
+            return;
+        }
+        console.error("Failed to start RPC daemon:", err);
+        process.exit(1);
+    });
 }
