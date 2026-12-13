@@ -41,6 +41,21 @@ export interface SendWebhookOptions {
     timeoutMs?: number;
 }
 
+export type WebhookDeliveryReason =
+    | "invalid_url"
+    | "fetch_unavailable"
+    | "http_4xx"
+    | "http_5xx"
+    | "http_error"
+    | "timeout"
+    | "network_error";
+
+export interface WebhookDeliveryResult {
+    ok: boolean;
+    statusCode?: number;
+    reason?: WebhookDeliveryReason;
+}
+
 /**
  * Validates that a Discord webhook URL uses HTTPS, points to an official Discord
  * webhook host with no credentials or custom port, matches the webhook path format,
@@ -179,22 +194,40 @@ export function buildWebhookPayload(summary: CompletedTurnSummary): DiscordWebho
     return { embeds: [embed] };
 }
 
+function isAbortOrTimeoutError(error: unknown): boolean {
+    if (!error || typeof error !== "object") {
+        return false;
+    }
+    const name = (error as { name?: unknown }).name;
+    return name === "AbortError" || name === "TimeoutError";
+}
+
+function classifyHttpFailureReason(statusCode: number): WebhookDeliveryReason {
+    if (statusCode >= 500) {
+        return "http_5xx";
+    }
+    if (statusCode >= 400) {
+        return "http_4xx";
+    }
+    return "http_error";
+}
+
 /**
- * Dispatches a non-blocking, timeout-bounded Discord webhook notification for a completed turn.
- * Never throws and never logs webhook URLs, tokens, or error objects containing them.
+ * Dispatches a non-blocking, timeout-bounded Discord webhook notification and returns a
+ * structured delivery result with safe fixed reason codes (never containing URLs or tokens).
  */
-export async function sendTaskCompletedWebhook(
+export async function sendTaskCompletedWebhookDetailed(
     summary: CompletedTurnSummary,
     options?: SendWebhookOptions
-): Promise<boolean> {
+): Promise<WebhookDeliveryResult> {
     const validatedUrl = validateDiscordWebhookUrl(summary.webhookUrl);
     if (!validatedUrl) {
-        return false;
+        return { ok: false, reason: "invalid_url" };
     }
 
     const fetchFn = options?.fetchImpl ?? globalThis.fetch;
     if (typeof fetchFn !== "function") {
-        return false;
+        return { ok: false, reason: "fetch_unavailable" };
     }
 
     const rawTimeout = options?.timeoutMs;
@@ -204,7 +237,11 @@ export async function sendTaskCompletedWebhook(
 
     const payload = buildWebhookPayload(summary);
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    let timedOut = false;
+    const timer = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+    }, timeoutMs);
     timer.unref?.();
 
     try {
@@ -214,10 +251,35 @@ export async function sendTaskCompletedWebhook(
             body: JSON.stringify(payload),
             signal: controller.signal
         });
-        return Boolean(response && response.ok);
-    } catch {
-        return false;
+        if (!response) {
+            return { ok: false, reason: timedOut ? "timeout" : "network_error" };
+        }
+        if (response.ok) {
+            return { ok: true, statusCode: response.status };
+        }
+        return {
+            ok: false,
+            statusCode: response.status,
+            reason: classifyHttpFailureReason(response.status)
+        };
+    } catch (error) {
+        if (timedOut || controller.signal.aborted || isAbortOrTimeoutError(error)) {
+            return { ok: false, reason: "timeout" };
+        }
+        return { ok: false, reason: "network_error" };
     } finally {
         clearTimeout(timer);
     }
+}
+
+/**
+ * Dispatches a non-blocking, timeout-bounded Discord webhook notification for a completed turn.
+ * Never throws and never logs webhook URLs, tokens, or error objects containing them.
+ */
+export async function sendTaskCompletedWebhook(
+    summary: CompletedTurnSummary,
+    options?: SendWebhookOptions
+): Promise<boolean> {
+    const result = await sendTaskCompletedWebhookDetailed(summary, options);
+    return result.ok;
 }

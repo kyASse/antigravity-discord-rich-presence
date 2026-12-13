@@ -85,7 +85,8 @@ export function parseStdin(stdinData: string): Partial<HookPayload> {
         const data = JSON.parse(stdinData.trim());
         const payload: Partial<HookPayload> = {};
 
-        if (data.event) payload.event = String(data.event);
+        const rawEvent = data.event || data.hookEventName;
+        if (rawEvent) payload.event = String(rawEvent);
         if (data.conversationId) payload.conversationId = String(data.conversationId);
         if (data.isSubagent !== undefined) payload.isSubagent = Boolean(data.isSubagent);
         if (data.terminationReason) payload.terminationReason = String(data.terminationReason);
@@ -155,7 +156,8 @@ export function resolveDaemonScript(env: NodeJS.ProcessEnv = process.env): { exe
  */
 export function spawnDaemon(
     env: NodeJS.ProcessEnv = process.env,
-    initialPayload?: HookPayload
+    initialPayload?: HookPayload,
+    spawnFn: typeof child_process.spawn = child_process.spawn
 ): child_process.ChildProcess | null {
     try {
         const { execPath, args } = resolveDaemonScript(env);
@@ -164,12 +166,18 @@ export function spawnDaemon(
             ...env,
             ...(initialPayload ? { AGY_INITIAL_PAYLOAD: encodeInitialPayload(initialPayload) } : {})
         };
-        const child = child_process.spawn(execPath, args, {
+        const child = spawnFn(execPath, args, {
             detached: true,
             stdio: "ignore",
+            windowsHide: true,
             env: childEnv
         });
-        child.unref();
+        if (typeof child?.on === "function") {
+            child.on("error", () => {});
+        }
+        if (typeof child?.unref === "function") {
+            child.unref();
+        }
         return child;
     } catch {
         return null;

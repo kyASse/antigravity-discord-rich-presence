@@ -23,7 +23,8 @@ import {
     truncateRpcText,
     validateRpcButtonUrl
 } from "./sanitizer.js";
-import { buildBranchUrl, getGitInfo, type GitInfo } from "./git.js";
+import { buildBranchUrl, getGitInfoWithMeta, type GitInfo } from "./git.js";
+import { CircuitBreaker } from "./circuit-breaker.js";
 import {
     detectTechStackFromFilePath,
     detectWorkspaceTechStack,
@@ -47,6 +48,8 @@ export interface PresenceStateMachineOptions {
     enableWorkspaceConfig?: boolean;
     configCacheTtlMs?: number;
     techStackCacheTtlMs?: number;
+    gitProbe?: typeof getGitInfoWithMeta;
+    onGitCircuitOpen?: (workspaceKey: string) => void;
     onTurnCompleted?: (summary: CompletedTurnSummary) => void;
 }
 
@@ -64,6 +67,7 @@ interface WorkspaceContext {
     key: string;
     cwd: string;
     gitInfo?: GitInfo;
+    gitBreaker: CircuitBreaker;
     lastGitFetchTime: number;
     workspaceOverrides?: Partial<PluginConfig>;
     lastConfigFetchTime: number;
@@ -91,13 +95,15 @@ const STATUS_PRIORITY: Record<PresenceStatus, number> = {
  */
 export class PresenceStateMachine {
     public readonly config: PluginConfig;
-    private readonly baseConfig: PluginConfig;
+    private baseConfig: PluginConfig;
     private readonly envOverrides: Partial<PluginConfig>;
     private readonly enableWorkspaceConfig: boolean;
     private readonly configCacheTtlMs: number;
     private readonly techStackCacheTtlMs: number;
     private readonly subagentTtlMs: number;
     private readonly now: () => number;
+    private readonly gitProbe: typeof getGitInfoWithMeta;
+    private readonly onGitCircuitOpen?: (workspaceKey: string) => void;
     private readonly onTurnCompleted?: (summary: CompletedTurnSummary) => void;
     private readonly sessions = new Map<string, SessionState>();
     private readonly workspaces = new Map<string, WorkspaceContext>();
@@ -108,19 +114,53 @@ export class PresenceStateMachine {
     constructor(config: PluginConfig = DEFAULT_CONFIG, options: PresenceStateMachineOptions = {}) {
         this.baseConfig = options.globalConfig
             ? { ...DEFAULT_CONFIG, clientId: config.clientId, ...options.globalConfig }
-            : config;
+            : { ...config };
         this.envOverrides = options.env
             ? toPluginOverrides(parseConfigOverridesFromEnv(options.env))
             : {};
-        this.config = (options.globalConfig || options.env)
-            ? { ...this.baseConfig, ...this.envOverrides }
-            : config;
+        this.config = { ...this.baseConfig, ...this.envOverrides };
         this.enableWorkspaceConfig = options.enableWorkspaceConfig ?? true;
         this.configCacheTtlMs = options.configCacheTtlMs ?? 5000;
         this.techStackCacheTtlMs = options.techStackCacheTtlMs ?? 30_000;
         this.subagentTtlMs = options.subagentTtlMs ?? DEFAULT_SUBAGENT_TTL_MS;
         this.now = options.now ?? (() => Date.now());
+        this.gitProbe = options.gitProbe ?? getGitInfoWithMeta;
+        this.onGitCircuitOpen = options.onGitCircuitOpen;
         this.onTurnCompleted = options.onTurnCompleted;
+    }
+
+    /**
+     * Hot-reloads global plugin configuration in-place while preserving startup `clientId`,
+     * object reference stability on `this.config`, and precedence for env and workspace overrides.
+     */
+    public updateGlobalConfig(newGlobalConfig: Partial<PluginConfig>): PresenceActivity | null {
+        const nextOverrides = toPluginOverrides(newGlobalConfig);
+        if (nextOverrides.privacyProfile !== undefined) {
+            nextOverrides.privacyMode = nextOverrides.privacyProfile === "stealth";
+        } else if (nextOverrides.privacyMode !== undefined) {
+            nextOverrides.privacyProfile = nextOverrides.privacyMode ? "stealth" : "balanced";
+        }
+
+        const startupClientId = this.baseConfig.clientId;
+        this.baseConfig = {
+            ...DEFAULT_CONFIG,
+            ...nextOverrides,
+            clientId: startupClientId
+        };
+
+        const nextConfig: PluginConfig = {
+            ...this.baseConfig,
+            ...this.envOverrides
+        };
+        for (const key of Object.keys(this.config) as Array<keyof PluginConfig>) {
+            if (!(key in nextConfig)) {
+                delete this.config[key];
+            }
+        }
+        Object.assign(this.config, nextConfig);
+
+        this.pruneStaleSubagents(this.now());
+        return this.buildActivity();
     }
 
     private getWorkspaceStatus(workspaceKey: string): PresenceStatus {
@@ -385,6 +425,7 @@ export class PresenceStateMachine {
             workspace = {
                 key: targetWorkspaceKey,
                 cwd: resolvedCwd ?? process.cwd(),
+                gitBreaker: new CircuitBreaker({ now: this.now }),
                 lastGitFetchTime: 0,
                 lastConfigFetchTime: 0,
                 lastTechStackFetchTime: 0,
@@ -401,14 +442,34 @@ export class PresenceStateMachine {
             workspace.updatedAt = now;
         }
 
-        // Cache git metadata for 5 seconds per workspace independently
-        if (!workspace.gitInfo || now - workspace.lastGitFetchTime > 5000) {
+        // Cache git metadata for 5 seconds per workspace independently, protected by per-workspace circuit breaker
+        if (
+            (!workspace.gitInfo || now - workspace.lastGitFetchTime > 5000) &&
+            workspace.gitBreaker.canAttempt()
+        ) {
+            const wasOpen = workspace.gitBreaker.getSnapshot().open;
             try {
-                workspace.gitInfo = await getGitInfo(workspace.cwd);
+                const result = await this.gitProbe(workspace.cwd);
+                if (result.timedOut) {
+                    workspace.gitBreaker.recordFailure("git_timeout");
+                } else {
+                    workspace.gitBreaker.recordSuccess();
+                    workspace.gitInfo = result.info;
+                }
             } catch {
-                workspace.gitInfo = {};
+                if (!workspace.gitInfo) {
+                    workspace.gitInfo = {};
+                }
             }
             workspace.lastGitFetchTime = now;
+
+            if (!wasOpen && workspace.gitBreaker.getSnapshot().open) {
+                try {
+                    this.onGitCircuitOpen?.(workspace.key);
+                } catch {
+                    // Ignore listener errors so hook processing remains resilient
+                }
+            }
         }
 
         session = this.sessions.get(convId);

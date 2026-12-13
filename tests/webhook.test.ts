@@ -7,6 +7,7 @@ import {
     buildWebhookPayload,
     formatDuration,
     sendTaskCompletedWebhook,
+    sendTaskCompletedWebhookDetailed,
     validateDiscordWebhookUrl
 } from "../src/webhook.js";
 
@@ -310,6 +311,110 @@ describe("Webhook", () => {
             } finally {
                 await new Promise<void>((resolve) => server.close(() => resolve()));
             }
+        });
+    });
+
+    describe("sendTaskCompletedWebhookDetailed", () => {
+        it("returns invalid_url without calling fetchImpl and leaks no URL/token", async () => {
+            let called = false;
+            const fetchImpl: typeof fetch = async () => {
+                called = true;
+                return new Response(null, { status: 204 });
+            };
+
+            const missingResult = await sendTaskCompletedWebhookDetailed(
+                makeSummary({ webhookUrl: undefined }),
+                { fetchImpl }
+            );
+            assert.deepEqual(missingResult, { ok: false, reason: "invalid_url" });
+
+            const badUrl = "https://evil.com/api/webhooks/123456/secret-tok_123";
+            const badResult = await sendTaskCompletedWebhookDetailed(
+                makeSummary({ webhookUrl: badUrl }),
+                { fetchImpl }
+            );
+            assert.deepEqual(badResult, { ok: false, reason: "invalid_url" });
+            assert.equal(called, false);
+            const serialized = JSON.stringify(badResult);
+            assert.ok(!serialized.includes("evil.com"));
+            assert.ok(!serialized.includes("secret-tok_123"));
+        });
+
+        it("returns fetch_unavailable when neither fetchImpl nor globalThis.fetch is a function", async () => {
+            const originalFetch = globalThis.fetch;
+            try {
+                (globalThis as unknown as { fetch: unknown }).fetch = undefined;
+                const result = await sendTaskCompletedWebhookDetailed(makeSummary());
+                assert.deepEqual(result, { ok: false, reason: "fetch_unavailable" });
+            } finally {
+                globalThis.fetch = originalFetch;
+            }
+        });
+
+        it("classifies 2xx, 4xx, and 5xx HTTP status codes without leaking URL/token", async () => {
+            const summary = makeSummary();
+
+            const ok204 = await sendTaskCompletedWebhookDetailed(summary, {
+                fetchImpl: async () => new Response(null, { status: 204 })
+            });
+            assert.deepEqual(ok204, { ok: true, statusCode: 204 });
+
+            const err404 = await sendTaskCompletedWebhookDetailed(summary, {
+                fetchImpl: async () => new Response("Not Found", { status: 404 })
+            });
+            assert.deepEqual(err404, { ok: false, statusCode: 404, reason: "http_4xx" });
+
+            const err503 = await sendTaskCompletedWebhookDetailed(summary, {
+                fetchImpl: async () => new Response("Unavailable", { status: 503 })
+            });
+            assert.deepEqual(err503, { ok: false, statusCode: 503, reason: "http_5xx" });
+
+            for (const res of [ok204, err404, err503]) {
+                const serialized = JSON.stringify(res);
+                assert.ok(!serialized.includes("discord.com"));
+                assert.ok(!serialized.includes("tok_en-1.2"));
+            }
+        });
+
+        it("returns timeout when aborted after timeoutMs", async () => {
+            const result = await sendTaskCompletedWebhookDetailed(makeSummary(), {
+                timeoutMs: 25,
+                fetchImpl: (_input, init) =>
+                    new Promise((_resolve, reject) => {
+                        const signal = init?.signal;
+                        if (signal?.aborted) {
+                            reject(new Error("Aborted"));
+                            return;
+                        }
+                        signal?.addEventListener(
+                            "abort",
+                            () => reject(new Error("Aborted")),
+                            { once: true }
+                        );
+                    })
+            });
+
+            assert.deepEqual(result, { ok: false, reason: "timeout" });
+        });
+
+        it("returns network_error on fetch rejection and strips raw error URL/token content", async () => {
+            const summary = makeSummary({
+                webhookUrl: "https://discord.com/api/webhooks/999888/super_secret_token_abc"
+            });
+
+            const result = await sendTaskCompletedWebhookDetailed(summary, {
+                fetchImpl: async () => {
+                    throw new Error(
+                        "request to https://discord.com/api/webhooks/999888/super_secret_token_abc failed: ECONNREFUSED"
+                    );
+                }
+            });
+
+            assert.deepEqual(result, { ok: false, reason: "network_error" });
+            const serialized = JSON.stringify(result);
+            assert.ok(!serialized.includes("999888"));
+            assert.ok(!serialized.includes("super_secret_token_abc"));
+            assert.ok(!serialized.includes("ECONNREFUSED"));
         });
     });
 });
