@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { IpcServer, sendIpcMessage, getIpcAddress, probeSocketActive } from "../src/ipc";
 import { DaemonAlreadyRunningError, RpcDaemon } from "../src/daemon";
+import { DaemonLogger } from "../src/logger";
 import { isPidAlive } from "../src/pid-lock";
 import { HookPayload, PresenceStatus, encodeInitialPayload, DEFAULT_CONFIG } from "../src/types";
 
@@ -1342,5 +1343,227 @@ main().catch((err) => {
             assert.equal(logAfterDisable.includes("Stopping RPC daemon"), false);
             fs.rmSync(tmpRoot, { recursive: true, force: true });
         }
+    });
+
+    it("logs a warning via DaemonLogger without UnhandledPromiseRejection when a boot IPC payload rejects", async () => {
+        const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "agy-daemon-boot-reject-"));
+        const testPipe = process.platform === "win32"
+            ? `\\\\.\\pipe\\agy-daemon-boot-reject-${process.pid}-${Date.now()}`
+            : path.join(tmpRoot, "daemon.sock");
+        const logFile = path.join(tmpRoot, "daemon.log");
+        const logger = new DaemonLogger({ logFile });
+
+        let markLoginStarted!: () => void;
+        const loginStarted = new Promise<void>((resolve) => {
+            markLoginStarted = resolve;
+        });
+        let releaseLogin!: () => void;
+        const loginGate = new Promise<void>((resolve) => {
+            releaseLogin = resolve;
+        });
+
+        const mockRpc = {
+            login: async () => {
+                markLoginStarted();
+                await loginGate;
+            },
+            destroy: async () => {},
+            user: { setActivity: async () => {}, clearActivity: async () => {} }
+        };
+
+        const daemon = new RpcDaemon(DEFAULT_CONFIG, {
+            ipcPath: testPipe,
+            logger,
+            throttleMs: 0,
+            env: {},
+            rpcClient: mockRpc as any
+        });
+
+        const origHandleHook = daemon.stateMachine.handleHook.bind(daemon.stateMachine);
+        daemon.stateMachine.handleHook = async (payload: HookPayload) => {
+            if (payload.conversationId === "boot-reject") {
+                throw new Error("boom during boot hook");
+            }
+            return origHandleHook(payload);
+        };
+
+        const unhandledRejections: unknown[] = [];
+        const onUnhandled = (reason: unknown) => {
+            unhandledRejections.push(reason);
+        };
+        process.on("unhandledRejection", onUnhandled);
+
+        try {
+            const startPromise = daemon.start();
+            await loginStarted;
+            assert.equal((daemon as any).isBooting, true);
+
+            const sent = await sendIpcMessage(
+                { event: "PreInvocation", conversationId: "boot-reject" },
+                1000,
+                testPipe
+            );
+            assert.equal(sent, true);
+
+            await waitForCondition(
+                () =>
+                    fs.existsSync(logFile) &&
+                    fs.readFileSync(logFile, "utf8").includes("Failed to handle boot IPC payload"),
+                2000
+            );
+            assert.equal((daemon as any).isBooting, true);
+
+            releaseLogin();
+            await startPromise;
+            await new Promise((resolve) => setImmediate(resolve));
+
+            assert.equal(unhandledRejections.length, 0);
+            const logContent = fs.readFileSync(logFile, "utf8");
+            assert.match(logContent, /\[WARN\] Failed to handle boot IPC payload: boom during boot hook/);
+        } finally {
+            process.removeListener("unhandledRejection", onUnhandled);
+            releaseLogin?.();
+            await daemon.stop();
+            fs.rmSync(tmpRoot, { recursive: true, force: true });
+        }
+    });
+
+    it("records hooks arriving during claimLockAndBindIpc() forceOverwriteStale window so initialPayload does not clobber them", async () => {
+        const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "agy-daemon-claim-window-"));
+        const testPipe = process.platform === "win32"
+            ? `\\\\.\\pipe\\agy-daemon-claim-window-${process.pid}-${Date.now()}`
+            : path.join(tmpRoot, "daemon.sock");
+        const pidFile = path.join(tmpRoot, "daemon.pid");
+        const logFile = path.join(tmpRoot, "daemon.log");
+
+        const unrelatedChild = spawn(process.execPath, ["-e", "setTimeout(() => {}, 20_000)"], {
+            stdio: "ignore"
+        });
+
+        const setCalls: any[] = [];
+        const mockRpc = {
+            login: async () => {},
+            destroy: async () => {},
+            user: {
+                setActivity: async (act: any) => {
+                    setCalls.push(act);
+                    return act;
+                },
+                clearActivity: async () => {}
+            }
+        };
+
+        const prevInitialPayload = process.env.AGY_INITIAL_PAYLOAD;
+        const daemon = new RpcDaemon(DEFAULT_CONFIG, {
+            ipcPath: testPipe,
+            pidFile,
+            logFile,
+            throttleMs: 0,
+            env: {},
+            rpcClient: mockRpc as any
+        });
+
+        let hookSentDuringClaimWindow = false;
+        let recordedDuringWindow = false;
+        const pidLock = (daemon as any).pidLock;
+        const origClaimOwnership = pidLock.claimOwnership.bind(pidLock);
+        pidLock.claimOwnership = async (opts?: any) => {
+            if (opts?.forceOverwriteStale) {
+                assert.equal(daemon.ipcServer.isListening, true);
+                const sent = await sendIpcMessage(
+                    {
+                        event: "PreToolUse",
+                        conversationId: "race-unresp",
+                        toolName: "read_file",
+                        toolArgs: { Path: "src/daemon.ts" }
+                    },
+                    1000,
+                    testPipe
+                );
+                assert.equal(sent, true);
+                hookSentDuringClaimWindow = true;
+                recordedDuringWindow = Boolean(
+                    (daemon as any).liveIpcConversationsDuringBoot?.has("race-unresp")
+                );
+            }
+            return origClaimOwnership(opts);
+        };
+
+        try {
+            assert.ok(unrelatedChild.pid && unrelatedChild.pid > 0);
+            fs.writeFileSync(
+                pidFile,
+                JSON.stringify({ pid: unrelatedChild.pid, token: "stale-reboot-token", startedAt: 1000 }),
+                "utf8"
+            );
+
+            process.env.AGY_INITIAL_PAYLOAD = encodeInitialPayload({
+                event: "SessionStart",
+                conversationId: "race-unresp"
+            });
+
+            await daemon.start();
+
+            assert.equal(hookSentDuringClaimWindow, true);
+            assert.equal(recordedDuringWindow, true);
+            assert.equal(daemon.stateMachine.getCurrentStatus(), PresenceStatus.EXECUTING_TOOL);
+            assert.ok(setCalls.length >= 1);
+            assert.match(setCalls[setCalls.length - 1]?.details ?? "", /Reading daemon\.ts/);
+            assert.equal((daemon as any).liveIpcConversationsDuringBoot, null);
+        } finally {
+            if (prevInitialPayload === undefined) {
+                delete process.env.AGY_INITIAL_PAYLOAD;
+            } else {
+                process.env.AGY_INITIAL_PAYLOAD = prevInitialPayload;
+            }
+            await daemon.stop();
+            await terminateChildAndWait(unrelatedChild);
+            fs.rmSync(tmpRoot, { recursive: true, force: true });
+        }
+    });
+
+    it("treats whitespace-only logFile as unconfigured silent logging and normalizes padded webhookUrl hash keys", async () => {
+        const testPipe = process.platform === "win32"
+            ? `\\\\.\\pipe\\agy-daemon-ws-log-${process.pid}-${Date.now()}`
+            : `/tmp/agy-daemon-ws-log-${process.pid}-${Date.now()}.sock`;
+        const mockRpc = {
+            login: async () => {},
+            destroy: async () => {},
+            user: { setActivity: async () => {}, clearActivity: async () => {} }
+        };
+        const webhookFetch: typeof fetch = async () => new Response(null, { status: 204 });
+
+        const daemon = new RpcDaemon(DEFAULT_CONFIG, {
+            ipcPath: testPipe,
+            logFile: "   ",
+            env: {},
+            rpcClient: mockRpc as any,
+            webhookFetch
+        });
+
+        assert.equal((daemon as any).hasConfiguredLogger, false);
+        assert.equal((daemon as any).logger.isSilent(), true);
+
+        const baseSummary = {
+            workspaceKey: "ws",
+            privacyProfile: "balanced" as const,
+            durationSeconds: 10,
+            toolCalls: 1,
+            peakAgents: 1,
+            completedAt: Date.now()
+        };
+
+        await (daemon as any).dispatchWebhook({ ...baseSummary, webhookUrl: "   " });
+        assert.equal((daemon as any).webhookBreakers.size, 0);
+
+        await (daemon as any).dispatchWebhook({
+            ...baseSummary,
+            webhookUrl: "  https://discord.com/api/webhooks/123456789/trimmed-tok  "
+        });
+        await (daemon as any).dispatchWebhook({
+            ...baseSummary,
+            webhookUrl: "https://discord.com/api/webhooks/123456789/trimmed-tok"
+        });
+        assert.equal((daemon as any).webhookBreakers.size, 1);
     });
 });

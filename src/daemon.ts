@@ -133,7 +133,8 @@ export class RpcDaemon {
         this.envOverrides = options.env
             ? toPluginOverrides(parseConfigOverridesFromEnv(options.env))
             : {};
-        this.hasConfiguredLogger = Boolean(options.logger || options.logFile);
+        const trimmedLogFile = options.logFile?.trim();
+        this.hasConfiguredLogger = Boolean(options.logger || trimmedLogFile);
         this.globalConfigPath = options.globalConfigPath ?? getGlobalConfigPath();
         this.enableGlobalConfigWatch = Boolean(options.enableGlobalConfigWatch);
 
@@ -148,8 +149,8 @@ export class RpcDaemon {
             true;
         this.logger = options.logger
             ? options.logger
-            : options.logFile
-              ? new DaemonLogger({ logFile: options.logFile, silent: !initialLogEnabled })
+            : trimmedLogFile
+              ? new DaemonLogger({ logFile: trimmedLogFile, silent: !initialLogEnabled })
               : new DaemonLogger({ silent: true });
 
         this.stateMachine = new PresenceStateMachine(this.config, {
@@ -379,7 +380,7 @@ export class RpcDaemon {
     }
 
     private async dispatchWebhook(summary: CompletedTurnSummary): Promise<void> {
-        const webhookUrl = summary.webhookUrl;
+        const webhookUrl = summary.webhookUrl?.trim();
         if (!webhookUrl || this.isStopping) {
             return;
         }
@@ -462,6 +463,11 @@ export class RpcDaemon {
             const task = this.handlePayload(payload);
             if (!this.isBooting) {
                 await task;
+            } else {
+                task.catch((err) => {
+                    const msg = err instanceof Error ? err.message : String(err ?? "unknown error");
+                    this.logger.warn(`Failed to handle boot IPC payload: ${msg}`);
+                });
             }
         };
 
@@ -591,19 +597,19 @@ export class RpcDaemon {
         const initialPayload = decodeInitialPayload(rawInitialPayload);
 
         try {
-            await this.claimLockAndBindIpc(initialPayload);
-            if (this.isStopping) {
-                await this.ipcServer.stop();
-                if (this.ownsPidLock) {
-                    this.pidLock?.releaseOwnership();
-                    this.ownsPidLock = false;
-                }
-                return;
-            }
-            this.logger.info("[boot] Starting RPC daemon");
-
             this.liveIpcConversationsDuringBoot = new Set<string>();
             try {
+                await this.claimLockAndBindIpc(initialPayload);
+                if (this.isStopping) {
+                    await this.ipcServer.stop();
+                    if (this.ownsPidLock) {
+                        this.pidLock?.releaseOwnership();
+                        this.ownsPidLock = false;
+                    }
+                    return;
+                }
+                this.logger.info("[boot] Starting RPC daemon");
+
                 // Warm up git metadata cache sequentially so concurrent boot hooks share one git probe
                 try {
                     await this.enqueueHookTask(() =>

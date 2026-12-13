@@ -280,4 +280,19 @@ describe("logger", () => {
             fs.rmSync(tmpRoot, { recursive: true, force: true });
         }
     });
+
+    it("trims whitespace-only or padded logFile options consistently with resolveDefaultLogFilePath", () => {
+        const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "agy-logger-trim-"));
+        try {
+            const whitespaceLogger = new DaemonLogger({ logFile: "   ", silent: true });
+            assert.equal((whitespaceLogger as any).logFile, resolveDefaultLogFilePath());
+
+            const paddedTarget = path.join(tmpRoot, "daemon.log");
+            const paddedLogger = new DaemonLogger({ logFile: `  ${paddedTarget}  ` });
+            paddedLogger.info("[boot] trimmed path");
+            assert.ok(fs.readFileSync(paddedTarget, "utf8").includes("[boot] trimmed path"));
+        } finally {
+            fs.rmSync(tmpRoot, { recursive: true, force: true });
+        }
+    });
 });

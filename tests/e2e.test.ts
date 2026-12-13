@@ -44,6 +44,8 @@ describe("E2E Integration & Build Verification", () => {
                 ...process.env,
                 PLUGIN_DATA: tmpDataDir,
                 AGY_IPC_PATH: testPipe,
+                AGY_DISCORD_PID_FILE: "",
+                AGY_DISCORD_LOG_FILE: "",
                 AGY_DISCORD_WATCHDOG_TIMEOUT: "60"
             }
         });

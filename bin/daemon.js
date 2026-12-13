@@ -32824,7 +32824,8 @@ var DaemonLogger = class {
   bytesInitialized = false;
   lastLogAt = 0;
   constructor(options = {}) {
-    this.logFile = options.logFile ? path4.resolve(options.logFile) : resolveDefaultLogFilePath();
+    const trimmedLogFile = options.logFile?.trim();
+    this.logFile = trimmedLogFile ? path4.resolve(trimmedLogFile) : resolveDefaultLogFilePath();
     this.silent = Boolean(options.silent);
     this.maxBytes = typeof options.maxBytes === "number" && Number.isFinite(options.maxBytes) && options.maxBytes > 0 ? Math.trunc(options.maxBytes) : DAEMON_LOG_MAX_BYTES;
     this.homeDir = options.homeDir ?? os4.homedir();
@@ -34583,13 +34584,14 @@ var RpcDaemon = class {
     this.webhookFetch = options.webhookFetch;
     this.webhookTimeoutMs = options.webhookTimeoutMs;
     this.envOverrides = options.env ? toPluginOverrides(parseConfigOverridesFromEnv(options.env)) : {};
-    this.hasConfiguredLogger = Boolean(options.logger || options.logFile);
+    const trimmedLogFile = options.logFile?.trim();
+    this.hasConfiguredLogger = Boolean(options.logger || trimmedLogFile);
     this.globalConfigPath = options.globalConfigPath ?? getGlobalConfigPath();
     this.enableGlobalConfigWatch = Boolean(options.enableGlobalConfigWatch);
     const trimmedPidFile = options.pidFile?.trim();
     this.pidLock = trimmedPidFile ? new PidLockManager({ pidFile: trimmedPidFile }) : null;
     const initialLogEnabled = this.envOverrides.logEnabled ?? options.globalConfig?.logEnabled ?? config.logEnabled ?? DEFAULT_CONFIG.logEnabled ?? true;
-    this.logger = options.logger ? options.logger : options.logFile ? new DaemonLogger({ logFile: options.logFile, silent: !initialLogEnabled }) : new DaemonLogger({ silent: true });
+    this.logger = options.logger ? options.logger : trimmedLogFile ? new DaemonLogger({ logFile: trimmedLogFile, silent: !initialLogEnabled }) : new DaemonLogger({ silent: true });
     this.stateMachine = new PresenceStateMachine(this.config, {
       subagentTtlMs: options.subagentTtlMs,
       env: options.env,
@@ -34789,7 +34791,7 @@ var RpcDaemon = class {
     return breaker;
   }
   async dispatchWebhook(summary) {
-    const webhookUrl = summary.webhookUrl;
+    const webhookUrl = summary.webhookUrl?.trim();
     if (!webhookUrl || this.isStopping) {
       return;
     }
@@ -34854,6 +34856,11 @@ var RpcDaemon = class {
       const task = this.handlePayload(payload);
       if (!this.isBooting) {
         await task;
+      } else {
+        task.catch((err) => {
+          const msg = err instanceof Error ? err.message : String(err ?? "unknown error");
+          this.logger.warn(`Failed to handle boot IPC payload: ${msg}`);
+        });
       }
     };
     if (!this.pidLock) {
@@ -34966,18 +34973,18 @@ var RpcDaemon = class {
     delete process.env.AGY_INITIAL_PAYLOAD;
     const initialPayload = decodeInitialPayload(rawInitialPayload);
     try {
-      await this.claimLockAndBindIpc(initialPayload);
-      if (this.isStopping) {
-        await this.ipcServer.stop();
-        if (this.ownsPidLock) {
-          this.pidLock?.releaseOwnership();
-          this.ownsPidLock = false;
-        }
-        return;
-      }
-      this.logger.info("[boot] Starting RPC daemon");
       this.liveIpcConversationsDuringBoot = /* @__PURE__ */ new Set();
       try {
+        await this.claimLockAndBindIpc(initialPayload);
+        if (this.isStopping) {
+          await this.ipcServer.stop();
+          if (this.ownsPidLock) {
+            this.pidLock?.releaseOwnership();
+            this.ownsPidLock = false;
+          }
+          return;
+        }
+        this.logger.info("[boot] Starting RPC daemon");
         try {
           await this.enqueueHookTask(
             () => this.stateMachine.handleHook({ event: "Init", isSubagent: true, conversationId: "__init__" })

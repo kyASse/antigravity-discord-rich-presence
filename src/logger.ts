@@ -94,8 +94,9 @@ export class DaemonLogger {
     private lastLogAt = 0;
 
     constructor(options: DaemonLoggerOptions = {}) {
-        this.logFile = options.logFile
-            ? path.resolve(options.logFile)
+        const trimmedLogFile = options.logFile?.trim();
+        this.logFile = trimmedLogFile
+            ? path.resolve(trimmedLogFile)
             : resolveDefaultLogFilePath();
         this.silent = Boolean(options.silent);
         this.maxBytes =
