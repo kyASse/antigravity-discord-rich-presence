@@ -10,17 +10,17 @@ This plugin displays your real-time agent activity, current project, Git branch,
 
 - **Smart Hybrid Architecture**:
   - **Lightweight Dispatcher (`bin/dispatch.js`)**: Executes synchronously on Antigravity lifecycle hooks, transmitting state changes over an IPC socket in under 50ms. Never stalls agent turns or tool execution.
-  - **Persistent Background Daemon (`bin/daemon.js`)**: Maintains Discord RPC IPC connection, handles auto-reconnection with backoff, throttles presence updates to Discord's rate limits (2s window), and manages idle timers.
+  - **Persistent Background Daemon (`bin/daemon.js`)**: Maintains Discord RPC IPC connection, handles auto-reconnection with backoff, throttles presence updates to Discord's rate limits (2s window), enforces single-instance PID locking, hot-reloads global preferences, and manages idle timers.
   - **Zero Manual Management**: The dispatcher automatically awakens the background daemon on `SessionStart` if it is offline.
 - **Subagent Arbitration**:
   - Dynamically tracks concurrent subagents and reflects their activity in your presence status (e.g. `Working with 2 subagents`).
   - Subagent completions do not prematurely clear the primary agent session.
 - **Git Metadata & Smart Links**:
-  - Automatically detects Git repository name and active branch.
+  - Automatically detects Git repository name and active branch using hardened Git invocations (`core.fsmonitor=false`, `protocol.ext.allow=never`, `submodule.recurse=false`) with per-workspace timeout circuit breaking.
   - Generates clickable Discord buttons pointing to your repository (GitHub, GitLab, Bitbucket).
-- **Privacy & Security First**:
-  - Automatic scrubbing of sensitive tokens, bearer secrets, passwords, and private credentials from tool arguments and remote Git URLs.
-  - 3-tier privacy profiles (`stealth`, `balanced`, `showcase`) with automatic redaction of sensitive filenames (`.env*`, `*.pem`, `*secret*`, `*credentials*`, `id_rsa`, etc.).
+- **Privacy, Security & Observability**:
+  - Automatic scrubbing of sensitive tokens, bearer secrets, passwords, private credentials, and `<USER_HOME>` paths from tool arguments, Git URLs, and rotating daemon logs (`daemon.log`).
+  - 3-tier privacy profiles (`stealth`, `balanced`, `showcase`) with automatic redaction of sensitive filenames (`.env*`, `*.pem`, `*secret*`, `*credentials*`, `id_rsa`, `.ssh/`, `.aws/`, etc.).
 - **Idle Inactivity Detection**:
   - Transitions to `Idle (awaiting instructions)` after a configurable timeout (default: 5 minutes) when waiting for user review.
 - **Long-Running Task Notifier (`/goal` Companion)**:
@@ -120,6 +120,10 @@ The plugin works out of the box with zero configuration. Settings are resolved u
 | `AGY_DISCORD_TECH_STACK_ICON_SLOT` | `"small" \| "large"` | `"small"` | Where to display detected tech stack icons (`"small"` badge during tool execution, or `"large"` main image) |
 | `AGY_DISCORD_WEBHOOK_URL` | `string` | *(optional)* | Discord Webhook URL (`https://discord.com/api/webhooks/...`) for long-running task completion alerts *(Global Config & Env Var only)* |
 | `AGY_DISCORD_NOTIFY_MIN_SECONDS` | `number` | `180` | Minimum active turn duration in seconds before dispatching a webhook notification |
+| `AGY_DISCORD_LOG_ENABLED` | `boolean` | `true` | Enable or disable rotating redacted daemon logs (`daemon.log`) *(Global Config & Env Var only)* |
+| `AGY_DISCORD_LOG_FILE` | `string` | `$PLUGIN_DATA/daemon.log` | Custom file path for rotating daemon logs (`512 KB` max + `.1` backup, secrets & home paths redacted) |
+| `AGY_DISCORD_PID_FILE` | `string` | `$PLUGIN_DATA/daemon.pid` | Custom file path for the single-instance daemon PID lockfile |
+| `PLUGIN_DATA` | `string` | `~/.gemini/antigravity-discord-rpc` | Base directory for persistent daemon runtime files (`daemon.pid`, `daemon.log`) |
 | `AGY_AUTO_SPAWN` | `boolean` | `true` | Set to `false` to disable auto-spawning the daemon |
 | `AGY_IPC_PATH` | `string` | Auto-detected | Custom IPC pipe or socket path |
 
@@ -127,7 +131,7 @@ The plugin works out of the box with zero configuration. Settings are resolved u
 
 Instead of environment variables, you can persist settings in optional JSON files:
 
-- **Global User Config** *(daemon-level & default preferences)*: `~/.gemini/antigravity-discord-rpc.json` (Windows: `%USERPROFILE%\.gemini\antigravity-discord-rpc.json`)
+- **Global User Config** *(daemon-level & default preferences, hot-reloaded automatically on save)*: `~/.gemini/antigravity-discord-rpc.json` (Windows: `%USERPROFILE%\.gemini\antigravity-discord-rpc.json`)
 - **Workspace Config** *(per-project overrides, refreshed every 5s)*: `<workspace>/.agents/discord-rpc.json`
 
 Example JSON configuration:
@@ -145,13 +149,14 @@ Example JSON configuration:
   "techStackIconSlot": "small",
   "webhookUrl": "https://discord.com/api/webhooks/123456789/your-token",
   "notifyMinSeconds": 180,
+  "logEnabled": true,
   "watchdogTimeoutSeconds": 1800,
   "subagentTtlSeconds": 600
 }
 ```
 
 > [!NOTE]
-> **Daemon-Level vs. Workspace-Level Keys:** `clientId`, `watchdogTimeoutSeconds`, and `subagentTtlSeconds` apply at daemon startup (from Global Config and Environment Variables) and are ignored if placed in `.agents/discord-rpc.json`. Likewise, `webhookUrl` (`AGY_DISCORD_WEBHOOK_URL`) is **only** supported in Environment Variables and Global Config (`~/.gemini/antigravity-discord-rpc.json`), and is **ignored** in `.agents/discord-rpc.json` to prevent accidentally committing webhook secrets to Git. Both Global Config (`~/.gemini/antigravity-discord-rpc.json`) and Workspace Configs (`.agents/discord-rpc.json`) support `privacyProfile`, `privacyMode`, `idleTimeoutSeconds`, `showRepoButton`, `showBranchUrl`, `customButtonLabel`, `customButtonUrl`, `techStackIcons`, `techStackIconSlot`, and `notifyMinSeconds`, allowing per-repository customization. Missing or malformed JSON files are safely ignored.
+> **Daemon-Level vs. Workspace-Level Keys & Hot-Reload:** `clientId`, `watchdogTimeoutSeconds`, and `subagentTtlSeconds` apply at daemon startup (from Global Config and Environment Variables) and are ignored if placed in `.agents/discord-rpc.json`. Likewise, `webhookUrl` (`AGY_DISCORD_WEBHOOK_URL`) and `logEnabled` (`AGY_DISCORD_LOG_ENABLED`) are **only** supported in Environment Variables and Global Config (`~/.gemini/antigravity-discord-rpc.json`), and are **ignored** in `.agents/discord-rpc.json` so workspace repositories cannot expose webhook secrets or disable global daemon logging. Both Global Config (`~/.gemini/antigravity-discord-rpc.json`) and Workspace Configs (`.agents/discord-rpc.json`) support `privacyProfile`, `privacyMode`, `idleTimeoutSeconds`, `showRepoButton`, `showBranchUrl`, `customButtonLabel`, `customButtonUrl`, `techStackIcons`, `techStackIconSlot`, and `notifyMinSeconds`, allowing per-repository customization. Saving `~/.gemini/antigravity-discord-rpc.json` automatically hot-reloads all runtime keys (`privacyProfile`, `privacyMode`, `idleTimeoutSeconds`, buttons, `techStackIcons`, `techStackIconSlot`, `webhookUrl`, `notifyMinSeconds`, `logEnabled`) without restarting the daemon, while missing or malformed JSON files are safely ignored without clobbering active settings.
 
 ### Long-Running Task Notifications (`/goal` Companion)
 

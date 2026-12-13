@@ -61,6 +61,244 @@ function sendIpcMessage(payload, timeoutMs = 1e3, socketPath) {
   });
 }
 
+// src/config-schema.ts
+function parseTechStackIcons(raw) {
+  if (typeof raw === "boolean") {
+    return raw;
+  }
+  if (typeof raw !== "string") {
+    return void 0;
+  }
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === "auto") {
+    return "auto";
+  }
+  if (normalized === "true" || normalized === "1") {
+    return true;
+  }
+  if (normalized === "false" || normalized === "0") {
+    return false;
+  }
+  return void 0;
+}
+function parseTechStackIconSlot(raw) {
+  if (typeof raw !== "string") {
+    return void 0;
+  }
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === "small" || normalized === "large") {
+    return normalized;
+  }
+  return void 0;
+}
+function parsePrivacyProfile(raw) {
+  if (!raw || typeof raw !== "string") {
+    return void 0;
+  }
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === "stealth" || normalized === "balanced" || normalized === "showcase") {
+    return normalized;
+  }
+  return void 0;
+}
+function parseOptionalNonEmptyString(raw) {
+  if (typeof raw !== "string") {
+    return void 0;
+  }
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : void 0;
+}
+function parseOptionalBoolean(raw, allowString) {
+  if (typeof raw === "boolean") {
+    return raw;
+  }
+  if (!allowString || typeof raw !== "string") {
+    return void 0;
+  }
+  const trimmed = raw.trim().toLowerCase();
+  if (trimmed === "true" || trimmed === "1") {
+    return true;
+  }
+  if (trimmed === "false" || trimmed === "0") {
+    return false;
+  }
+  return void 0;
+}
+function parseStrictJsonBoolean(raw) {
+  return parseOptionalBoolean(raw, false);
+}
+function parseEnvBoolean(raw) {
+  return parseOptionalBoolean(raw, true);
+}
+function parsePositiveFiniteNumber(raw) {
+  return typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? raw : void 0;
+}
+function parsePositiveIntNumber(raw) {
+  return typeof raw === "number" && Number.isInteger(raw) && raw > 0 ? raw : void 0;
+}
+function parsePositiveIntString(raw) {
+  const trimmed = raw?.trim();
+  if (trimmed && /^\d+$/.test(trimmed)) {
+    const parsed = Number.parseInt(trimmed, 10);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return parsed;
+    }
+  }
+  return void 0;
+}
+function parsePrivacyProfileFromJson(raw) {
+  return typeof raw === "string" ? parsePrivacyProfile(raw) : void 0;
+}
+var CONFIG_SCHEMA = {
+  clientId: {
+    key: "clientId",
+    envVar: "AGY_DISCORD_CLIENT_ID",
+    scope: "daemon",
+    inPluginConfig: true,
+    defaultValue: "1568484776703299726",
+    parseJson: parseOptionalNonEmptyString,
+    parseEnv: parseOptionalNonEmptyString
+  },
+  watchdogTimeoutSeconds: {
+    key: "watchdogTimeoutSeconds",
+    envVar: "AGY_DISCORD_WATCHDOG_TIMEOUT",
+    scope: "daemon",
+    inPluginConfig: false,
+    defaultValue: 1800,
+    parseJson: parsePositiveIntNumber,
+    parseEnv: parsePositiveIntString
+  },
+  subagentTtlSeconds: {
+    key: "subagentTtlSeconds",
+    envVar: "AGY_DISCORD_SUBAGENT_TTL",
+    scope: "daemon",
+    inPluginConfig: false,
+    defaultValue: 600,
+    parseJson: parsePositiveIntNumber,
+    parseEnv: parsePositiveIntString
+  },
+  webhookUrl: {
+    key: "webhookUrl",
+    envVar: "AGY_DISCORD_WEBHOOK_URL",
+    scope: "global",
+    inPluginConfig: true,
+    parseJson: parseOptionalNonEmptyString,
+    parseEnv: parseOptionalNonEmptyString
+  },
+  logEnabled: {
+    key: "logEnabled",
+    envVar: "AGY_DISCORD_LOG_ENABLED",
+    scope: "global",
+    inPluginConfig: true,
+    defaultValue: true,
+    parseJson: parseStrictJsonBoolean,
+    parseEnv: parseEnvBoolean
+  },
+  privacyProfile: {
+    key: "privacyProfile",
+    envVar: "AGY_DISCORD_PRIVACY_PROFILE",
+    scope: "workspace",
+    inPluginConfig: true,
+    defaultValue: "balanced",
+    parseJson: parsePrivacyProfileFromJson,
+    parseEnv: parsePrivacyProfile
+  },
+  privacyMode: {
+    key: "privacyMode",
+    envVar: "AGY_DISCORD_PRIVACY_MODE",
+    scope: "workspace",
+    inPluginConfig: true,
+    defaultValue: false,
+    parseJson: parseStrictJsonBoolean,
+    parseEnv: parseEnvBoolean
+  },
+  idleTimeoutSeconds: {
+    key: "idleTimeoutSeconds",
+    envVar: "AGY_DISCORD_IDLE_TIMEOUT",
+    scope: "workspace",
+    inPluginConfig: true,
+    defaultValue: 300,
+    parseJson: parsePositiveFiniteNumber,
+    parseEnv: parsePositiveIntString
+  },
+  showRepoButton: {
+    key: "showRepoButton",
+    envVar: "AGY_DISCORD_SHOW_REPO_BUTTON",
+    scope: "workspace",
+    inPluginConfig: true,
+    defaultValue: true,
+    parseJson: parseStrictJsonBoolean,
+    parseEnv: parseEnvBoolean
+  },
+  techStackIcons: {
+    key: "techStackIcons",
+    envVar: "AGY_DISCORD_TECH_STACK_ICONS",
+    scope: "workspace",
+    inPluginConfig: true,
+    defaultValue: "auto",
+    parseJson: parseTechStackIcons,
+    parseEnv: parseTechStackIcons
+  },
+  techStackIconSlot: {
+    key: "techStackIconSlot",
+    envVar: "AGY_DISCORD_TECH_STACK_ICON_SLOT",
+    scope: "workspace",
+    inPluginConfig: true,
+    defaultValue: "small",
+    parseJson: parseTechStackIconSlot,
+    parseEnv: parseTechStackIconSlot
+  },
+  showBranchUrl: {
+    key: "showBranchUrl",
+    envVar: "AGY_DISCORD_SHOW_BRANCH_URL",
+    scope: "workspace",
+    inPluginConfig: true,
+    defaultValue: true,
+    parseJson: parseStrictJsonBoolean,
+    parseEnv: parseEnvBoolean
+  },
+  customButtonLabel: {
+    key: "customButtonLabel",
+    envVar: "AGY_DISCORD_CUSTOM_BUTTON_LABEL",
+    scope: "workspace",
+    inPluginConfig: true,
+    parseJson: parseOptionalNonEmptyString,
+    parseEnv: parseOptionalNonEmptyString
+  },
+  customButtonUrl: {
+    key: "customButtonUrl",
+    envVar: "AGY_DISCORD_CUSTOM_BUTTON_URL",
+    scope: "workspace",
+    inPluginConfig: true,
+    parseJson: parseOptionalNonEmptyString,
+    parseEnv: parseOptionalNonEmptyString
+  },
+  notifyMinSeconds: {
+    key: "notifyMinSeconds",
+    envVar: "AGY_DISCORD_NOTIFY_MIN_SECONDS",
+    scope: "workspace",
+    inPluginConfig: true,
+    defaultValue: 180,
+    parseJson: parsePositiveIntNumber,
+    parseEnv: parsePositiveIntString
+  }
+};
+var SCHEMA_ENTRIES = Object.values(CONFIG_SCHEMA);
+function buildDefaultConfig() {
+  const defaults = {};
+  for (const entry of SCHEMA_ENTRIES) {
+    if (entry.inPluginConfig && "defaultValue" in entry && entry.defaultValue !== void 0) {
+      defaults[entry.key] = entry.defaultValue;
+    }
+  }
+  return defaults;
+}
+var DEFAULT_CONFIG = buildDefaultConfig();
+var DEFAULT_WATCHDOG_TIMEOUT_MS = CONFIG_SCHEMA.watchdogTimeoutSeconds.defaultValue * 1e3;
+var DEFAULT_SUBAGENT_TTL_MS = CONFIG_SCHEMA.subagentTtlSeconds.defaultValue * 1e3;
+var WORKSPACE_OVERRIDE_KEYS = SCHEMA_ENTRIES.filter((entry) => entry.scope === "workspace").map((entry) => entry.key);
+var GLOBAL_PLUGIN_OVERRIDE_KEYS = SCHEMA_ENTRIES.filter((entry) => entry.inPluginConfig).map((entry) => entry.key);
+
 // src/types.ts
 function encodeInitialPayload(payload) {
   return Buffer.from(JSON.stringify(payload), "utf-8").toString("base64");
@@ -125,7 +363,8 @@ function parseStdin(stdinData) {
   try {
     const data = JSON.parse(stdinData.trim());
     const payload = {};
-    if (data.event) payload.event = String(data.event);
+    const rawEvent = data.event || data.hookEventName;
+    if (rawEvent) payload.event = String(rawEvent);
     if (data.conversationId) payload.conversationId = String(data.conversationId);
     if (data.isSubagent !== void 0) payload.isSubagent = Boolean(data.isSubagent);
     if (data.terminationReason) payload.terminationReason = String(data.terminationReason);
@@ -173,7 +412,7 @@ function resolveDaemonScript(env = process.env) {
   }
   return { execPath: process.execPath, args: [binDaemon] };
 }
-function spawnDaemon(env = process.env, initialPayload) {
+function spawnDaemon(env = process.env, initialPayload, spawnFn = child_process.spawn) {
   try {
     const { execPath, args } = resolveDaemonScript(env);
     const childEnv = {
@@ -181,12 +420,19 @@ function spawnDaemon(env = process.env, initialPayload) {
       ...env,
       ...initialPayload ? { AGY_INITIAL_PAYLOAD: encodeInitialPayload(initialPayload) } : {}
     };
-    const child = child_process.spawn(execPath, args, {
+    const child = spawnFn(execPath, args, {
       detached: true,
       stdio: "ignore",
+      windowsHide: true,
       env: childEnv
     });
-    child.unref();
+    if (typeof child?.on === "function") {
+      child.on("error", () => {
+      });
+    }
+    if (typeof child?.unref === "function") {
+      child.unref();
+    }
     return child;
   } catch {
     return null;

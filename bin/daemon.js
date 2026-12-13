@@ -6937,7 +6937,7 @@ var require_IPC = __commonJS({
         }
       }
     ];
-    var createSocket = async (path6) => {
+    var createSocket = async (path9) => {
       return new Promise((resolve, reject) => {
         const onError = () => {
           socket.removeListener("connect", onConnect);
@@ -6948,10 +6948,10 @@ var require_IPC = __commonJS({
           resolve(socket);
         };
         let socket;
-        if (typeof path6 === "string")
-          socket = node_net_1.default.createConnection(path6);
+        if (typeof path9 === "string")
+          socket = node_net_1.default.createConnection(path9);
         else
-          socket = node_net_1.default.createConnection(path6[0], path6[1]);
+          socket = node_net_1.default.createConnection(path9[0], path9[1]);
         socket.once("connect", onConnect);
         socket.once("error", onError);
       });
@@ -7032,8 +7032,8 @@ var require_IPC = __commonJS({
 ${useablePath.map((x) => Array.isArray(x) ? `${x[1]}:${x[0]}` : x).join("\n")}`);
           if (useablePath.length === 0)
             return reject(new RPCError_1.RPCError(Transport_1.CUSTOM_RPC_ERROR_CODE.COULD_NOT_FIND_CLIENT, "Unable to find any Discord client"));
-          for (const path6 of useablePath) {
-            const socket = await createSocket(path6).catch(() => void 0);
+          for (const path9 of useablePath) {
+            const socket = await createSocket(path9).catch(() => void 0);
             if (socket)
               return resolve(socket);
           }
@@ -8066,13 +8066,13 @@ var require_ClientUser = __commonJS({
       async openGiftCodeBrowser(code) {
         return (await this.client.request("GIFT_CODE_BROWSER", { code })).data;
       }
-      async brainTreePopupBridgeCallback(state, path6, query) {
-        return (await this.client.request("BRAINTREE_POPUP_BRIDGE_CALLBACK", { state, path: path6, query })).data;
+      async brainTreePopupBridgeCallback(state, path9, query) {
+        return (await this.client.request("BRAINTREE_POPUP_BRIDGE_CALLBACK", { state, path: path9, query })).data;
       }
-      async billingPopupBridgeCallback(state, path6, query, paymentSourceType) {
+      async billingPopupBridgeCallback(state, path9, query, paymentSourceType) {
         return (await this.client.request("BILLING_POPUP_BRIDGE_CALLBACK", {
           state,
-          path: path6,
+          path: path9,
           query,
           payment_source_type: paymentSourceType
         })).data;
@@ -9068,14 +9068,14 @@ var require_util = __commonJS({
         }
         const port = url.port != null ? url.port : url.protocol === "https:" ? 443 : 80;
         let origin = url.origin != null ? url.origin : `${url.protocol || ""}//${url.hostname || ""}:${port}`;
-        let path6 = url.path != null ? url.path : `${url.pathname || ""}${url.search || ""}`;
+        let path9 = url.path != null ? url.path : `${url.pathname || ""}${url.search || ""}`;
         if (origin[origin.length - 1] === "/") {
           origin = origin.slice(0, origin.length - 1);
         }
-        if (path6 && path6[0] !== "/") {
-          path6 = `/${path6}`;
+        if (path9 && path9[0] !== "/") {
+          path9 = `/${path9}`;
         }
-        return new URL(`${origin}${path6}`);
+        return new URL(`${origin}${path9}`);
       }
       if (!isHttpOrHttpsPrefixed(url.origin || url.protocol)) {
         throw new InvalidArgumentError("Invalid URL protocol: the URL must start with `http:` or `https:`.");
@@ -9526,39 +9526,39 @@ var require_diagnostics = __commonJS({
       });
       diagnosticsChannel.channel("undici:client:sendHeaders").subscribe((evt) => {
         const {
-          request: { method, path: path6, origin }
+          request: { method, path: path9, origin }
         } = evt;
-        debuglog("sending request to %s %s/%s", method, origin, path6);
+        debuglog("sending request to %s %s/%s", method, origin, path9);
       });
       diagnosticsChannel.channel("undici:request:headers").subscribe((evt) => {
         const {
-          request: { method, path: path6, origin },
+          request: { method, path: path9, origin },
           response: { statusCode }
         } = evt;
         debuglog(
           "received response to %s %s/%s - HTTP %d",
           method,
           origin,
-          path6,
+          path9,
           statusCode
         );
       });
       diagnosticsChannel.channel("undici:request:trailers").subscribe((evt) => {
         const {
-          request: { method, path: path6, origin }
+          request: { method, path: path9, origin }
         } = evt;
-        debuglog("trailers received from %s %s/%s", method, origin, path6);
+        debuglog("trailers received from %s %s/%s", method, origin, path9);
       });
       diagnosticsChannel.channel("undici:request:error").subscribe((evt) => {
         const {
-          request: { method, path: path6, origin },
+          request: { method, path: path9, origin },
           error
         } = evt;
         debuglog(
           "request to %s %s/%s errored - %s",
           method,
           origin,
-          path6,
+          path9,
           error.message
         );
       });
@@ -9607,9 +9607,9 @@ var require_diagnostics = __commonJS({
         });
         diagnosticsChannel.channel("undici:client:sendHeaders").subscribe((evt) => {
           const {
-            request: { method, path: path6, origin }
+            request: { method, path: path9, origin }
           } = evt;
-          debuglog("sending request to %s %s/%s", method, origin, path6);
+          debuglog("sending request to %s %s/%s", method, origin, path9);
         });
       }
       diagnosticsChannel.channel("undici:websocket:open").subscribe((evt) => {
@@ -9672,7 +9672,7 @@ var require_request = __commonJS({
     var kHandler = Symbol("handler");
     var Request = class {
       constructor(origin, {
-        path: path6,
+        path: path9,
         method,
         body,
         headers,
@@ -9687,11 +9687,11 @@ var require_request = __commonJS({
         expectContinue,
         servername
       }, handler) {
-        if (typeof path6 !== "string") {
+        if (typeof path9 !== "string") {
           throw new InvalidArgumentError("path must be a string");
-        } else if (path6[0] !== "/" && !(path6.startsWith("http://") || path6.startsWith("https://")) && method !== "CONNECT") {
+        } else if (path9[0] !== "/" && !(path9.startsWith("http://") || path9.startsWith("https://")) && method !== "CONNECT") {
           throw new InvalidArgumentError("path must be an absolute URL or start with a slash");
-        } else if (invalidPathRegex.test(path6)) {
+        } else if (invalidPathRegex.test(path9)) {
           throw new InvalidArgumentError("invalid request path");
         }
         if (typeof method !== "string") {
@@ -9757,7 +9757,7 @@ var require_request = __commonJS({
         this.completed = false;
         this.aborted = false;
         this.upgrade = upgrade || null;
-        this.path = query ? buildURL(path6, query) : path6;
+        this.path = query ? buildURL(path9, query) : path9;
         this.origin = origin;
         this.idempotent = idempotent == null ? method === "HEAD" || method === "GET" : idempotent;
         this.blocking = blocking == null ? false : blocking;
@@ -12081,11 +12081,11 @@ var require_util2 = __commonJS({
     var { isUint8Array } = __require("node:util/types");
     var { webidl } = require_webidl();
     var supportedHashes = [];
-    var crypto;
+    var crypto5;
     try {
-      crypto = __require("node:crypto");
+      crypto5 = __require("node:crypto");
       const possibleRelevantHashes = ["sha256", "sha384", "sha512"];
-      supportedHashes = crypto.getHashes().filter((hash) => possibleRelevantHashes.includes(hash));
+      supportedHashes = crypto5.getHashes().filter((hash) => possibleRelevantHashes.includes(hash));
     } catch {
     }
     function responseURL(response) {
@@ -12358,7 +12358,7 @@ var require_util2 = __commonJS({
       }
     }
     function bytesMatch(bytes, metadataList) {
-      if (crypto === void 0) {
+      if (crypto5 === void 0) {
         return true;
       }
       const parsedMetadata = parseMetadata(metadataList);
@@ -12373,7 +12373,7 @@ var require_util2 = __commonJS({
       for (const item of metadata) {
         const algorithm = item.algo;
         const expectedValue = item.hash;
-        let actualValue = crypto.createHash(algorithm).update(bytes).digest("base64");
+        let actualValue = crypto5.createHash(algorithm).update(bytes).digest("base64");
         if (actualValue[actualValue.length - 1] === "=") {
           if (actualValue[actualValue.length - 2] === "=") {
             actualValue = actualValue.slice(0, -2);
@@ -13437,8 +13437,8 @@ var require_body = __commonJS({
     var { multipartFormDataParser } = require_formdata_parser();
     var random;
     try {
-      const crypto = __require("node:crypto");
-      random = (max) => crypto.randomInt(0, max);
+      const crypto5 = __require("node:crypto");
+      random = (max) => crypto5.randomInt(0, max);
     } catch {
       random = (max) => Math.floor(Math.random(max));
     }
@@ -14450,7 +14450,7 @@ var require_client_h1 = __commonJS({
       return method !== "GET" && method !== "HEAD" && method !== "OPTIONS" && method !== "TRACE" && method !== "CONNECT";
     }
     function writeH1(client, request) {
-      const { method, path: path6, host, upgrade, blocking, reset } = request;
+      const { method, path: path9, host, upgrade, blocking, reset } = request;
       let { body, headers, contentLength } = request;
       const expectsPayload = method === "PUT" || method === "POST" || method === "PATCH" || method === "QUERY" || method === "PROPFIND" || method === "PROPPATCH";
       if (util.isFormDataLike(body)) {
@@ -14531,7 +14531,7 @@ var require_client_h1 = __commonJS({
       if (blocking) {
         socket[kBlocking] = true;
       }
-      let header = `${method} ${path6} HTTP/1.1\r
+      let header = `${method} ${path9} HTTP/1.1\r
 `;
       if (typeof host === "string") {
         header += `host: ${host}\r
@@ -15060,7 +15060,7 @@ var require_client_h2 = __commonJS({
     }
     function writeH2(client, request) {
       const session = client[kHTTP2Session];
-      const { method, path: path6, host, upgrade, expectContinue, signal, headers: reqHeaders } = request;
+      const { method, path: path9, host, upgrade, expectContinue, signal, headers: reqHeaders } = request;
       let { body } = request;
       if (upgrade) {
         util.errorRequest(client, request, new Error("Upgrade not supported for H2"));
@@ -15157,7 +15157,7 @@ var require_client_h2 = __commonJS({
         });
         return true;
       }
-      headers[HTTP2_HEADER_PATH] = path6;
+      headers[HTTP2_HEADER_PATH] = path9;
       headers[HTTP2_HEADER_SCHEME] = "https";
       const expectsPayload = method === "PUT" || method === "POST" || method === "PATCH";
       if (body && typeof body.read === "function") {
@@ -15510,9 +15510,9 @@ var require_redirect_handler = __commonJS({
           return this.handler.onHeaders(statusCode, headers, resume, statusText);
         }
         const { origin, pathname, search } = util.parseURL(new URL(this.location, this.opts.origin && new URL(this.opts.path, this.opts.origin)));
-        const path6 = search ? `${pathname}${search}` : pathname;
+        const path9 = search ? `${pathname}${search}` : pathname;
         this.opts.headers = cleanRequestHeaders(this.opts.headers, statusCode === 303, this.opts.origin !== origin);
-        this.opts.path = path6;
+        this.opts.path = path9;
         this.opts.origin = origin;
         this.opts.maxRedirections = 0;
         this.opts.query = null;
@@ -16751,10 +16751,10 @@ var require_proxy_agent = __commonJS({
         };
         const {
           origin,
-          path: path6 = "/",
+          path: path9 = "/",
           headers = {}
         } = opts;
-        opts.path = origin + path6;
+        opts.path = origin + path9;
         if (!("host" in headers) && !("Host" in headers)) {
           const { host } = new URL2(origin);
           headers.host = host;
@@ -18726,20 +18726,20 @@ var require_mock_utils = __commonJS({
       }
       return true;
     }
-    function safeUrl(path6) {
-      if (typeof path6 !== "string") {
-        return path6;
+    function safeUrl(path9) {
+      if (typeof path9 !== "string") {
+        return path9;
       }
-      const pathSegments = path6.split("?");
+      const pathSegments = path9.split("?");
       if (pathSegments.length !== 2) {
-        return path6;
+        return path9;
       }
       const qp = new URLSearchParams(pathSegments.pop());
       qp.sort();
       return [...pathSegments, qp.toString()].join("?");
     }
-    function matchKey(mockDispatch2, { path: path6, method, body, headers }) {
-      const pathMatch = matchValue(mockDispatch2.path, path6);
+    function matchKey(mockDispatch2, { path: path9, method, body, headers }) {
+      const pathMatch = matchValue(mockDispatch2.path, path9);
       const methodMatch = matchValue(mockDispatch2.method, method);
       const bodyMatch = typeof mockDispatch2.body !== "undefined" ? matchValue(mockDispatch2.body, body) : true;
       const headersMatch = matchHeaders(mockDispatch2, headers);
@@ -18761,7 +18761,7 @@ var require_mock_utils = __commonJS({
     function getMockDispatch(mockDispatches, key) {
       const basePath = key.query ? buildURL(key.path, key.query) : key.path;
       const resolvedPath = typeof basePath === "string" ? safeUrl(basePath) : basePath;
-      let matchedMockDispatches = mockDispatches.filter(({ consumed }) => !consumed).filter(({ path: path6 }) => matchValue(safeUrl(path6), resolvedPath));
+      let matchedMockDispatches = mockDispatches.filter(({ consumed }) => !consumed).filter(({ path: path9 }) => matchValue(safeUrl(path9), resolvedPath));
       if (matchedMockDispatches.length === 0) {
         throw new MockNotMatchedError(`Mock dispatch not matched for path '${resolvedPath}'`);
       }
@@ -18799,9 +18799,9 @@ var require_mock_utils = __commonJS({
       }
     }
     function buildKey(opts) {
-      const { path: path6, method, body, headers, query } = opts;
+      const { path: path9, method, body, headers, query } = opts;
       return {
-        path: path6,
+        path: path9,
         method,
         body,
         headers,
@@ -19264,10 +19264,10 @@ var require_pending_interceptors_formatter = __commonJS({
       }
       format(pendingInterceptors) {
         const withPrettyHeaders = pendingInterceptors.map(
-          ({ method, path: path6, data: { statusCode }, persist, times, timesInvoked, origin }) => ({
+          ({ method, path: path9, data: { statusCode }, persist, times, timesInvoked, origin }) => ({
             Method: method,
             Origin: origin,
-            Path: path6,
+            Path: path9,
             "Status code": statusCode,
             Persistent: persist ? PERSISTENT : NOT_PERSISTENT,
             Invocations: timesInvoked,
@@ -24146,9 +24146,9 @@ var require_util6 = __commonJS({
         }
       }
     }
-    function validateCookiePath(path6) {
-      for (let i = 0; i < path6.length; ++i) {
-        const code = path6.charCodeAt(i);
+    function validateCookiePath(path9) {
+      for (let i = 0; i < path9.length; ++i) {
+        const code = path9.charCodeAt(i);
         if (code < 32 || // exclude CTLs (0-31)
         code > 126 || // exclude DEL and non-ascii
         code === 59) {
@@ -25077,13 +25077,13 @@ var require_frame = __commonJS({
     "use strict";
     var { maxUnsigned16Bit } = require_constants5();
     var BUFFER_SIZE = 16386;
-    var crypto;
+    var crypto5;
     var buffer = null;
     var bufIdx = BUFFER_SIZE;
     try {
-      crypto = __require("node:crypto");
+      crypto5 = __require("node:crypto");
     } catch {
-      crypto = {
+      crypto5 = {
         // not full compatibility, but minimum.
         randomFillSync: function randomFillSync(buffer2, _offset, _size) {
           for (let i = 0; i < buffer2.length; ++i) {
@@ -25096,7 +25096,7 @@ var require_frame = __commonJS({
     function generateMask() {
       if (bufIdx === BUFFER_SIZE) {
         bufIdx = 0;
-        crypto.randomFillSync(buffer ??= Buffer.allocUnsafe(BUFFER_SIZE), 0, BUFFER_SIZE);
+        crypto5.randomFillSync(buffer ??= Buffer.allocUnsafe(BUFFER_SIZE), 0, BUFFER_SIZE);
       }
       return [buffer[bufIdx++], buffer[bufIdx++], buffer[bufIdx++], buffer[bufIdx++]];
     }
@@ -25168,9 +25168,9 @@ var require_connection = __commonJS({
     var { Headers, getHeadersList } = require_headers();
     var { getDecodeSplit } = require_util2();
     var { WebsocketFrameSend } = require_frame();
-    var crypto;
+    var crypto5;
     try {
-      crypto = __require("node:crypto");
+      crypto5 = __require("node:crypto");
     } catch {
     }
     function establishWebSocketConnection(url, protocols, client, ws, onEstablish, options) {
@@ -25190,7 +25190,7 @@ var require_connection = __commonJS({
         const headersList = getHeadersList(new Headers(options.headers));
         request.headersList = headersList;
       }
-      const keyValue = crypto.randomBytes(16).toString("base64");
+      const keyValue = crypto5.randomBytes(16).toString("base64");
       request.headersList.append("sec-websocket-key", keyValue);
       request.headersList.append("sec-websocket-version", "13");
       for (const protocol of protocols) {
@@ -25220,7 +25220,7 @@ var require_connection = __commonJS({
             return;
           }
           const secWSAccept = response.headersList.get("Sec-WebSocket-Accept");
-          const digest = crypto.createHash("sha1").update(keyValue + uid).digest("base64");
+          const digest = crypto5.createHash("sha1").update(keyValue + uid).digest("base64");
           if (secWSAccept !== digest) {
             failWebsocketConnection(ws, "Incorrect hash received in Sec-WebSocket-Accept header.");
             return;
@@ -27068,11 +27068,11 @@ var require_undici = __commonJS({
           if (typeof opts.path !== "string") {
             throw new InvalidArgumentError("invalid opts.path");
           }
-          let path6 = opts.path;
+          let path9 = opts.path;
           if (!opts.path.startsWith("/")) {
-            path6 = `/${path6}`;
+            path9 = `/${path9}`;
           }
-          url = new URL(util.parseOrigin(url).origin + path6);
+          url = new URL(util.parseOrigin(url).origin + path9);
         } else {
           if (!opts) {
             opts = typeof url === "object" ? url : {};
@@ -27908,13 +27908,13 @@ var require_tree2 = __commonJS({
       mime: leaf.info.mime,
       extension: leaf.info.extension
     });
-    var isLeafNode = (tree, path6) => tree && path6.length === 0;
+    var isLeafNode = (tree, path9) => tree && path9.length === 0;
     var merge = (node, tree) => {
       if (node.bytes.length === 0)
         return tree;
-      const [currentByte, ...path6] = node.bytes;
+      const [currentByte, ...path9] = node.bytes;
       const currentTree = tree.bytes[currentByte];
-      if (isLeafNode(currentTree, path6)) {
+      if (isLeafNode(currentTree, path9)) {
         const matchingNode = tree.bytes[currentByte];
         tree.bytes[currentByte] = {
           ...matchingNode,
@@ -27926,9 +27926,9 @@ var require_tree2 = __commonJS({
         return tree;
       }
       if (tree.bytes[currentByte]) {
-        tree.bytes[currentByte] = exports.merge(exports.createNode(node.typename, path6, node.info), tree.bytes[currentByte]);
+        tree.bytes[currentByte] = exports.merge(exports.createNode(node.typename, path9, node.info), tree.bytes[currentByte]);
       } else {
-        tree.bytes[currentByte] = exports.createComplexNode(node.typename, path6, node.info);
+        tree.bytes[currentByte] = exports.createComplexNode(node.typename, path9, node.info);
       }
       return tree;
     };
@@ -27942,7 +27942,7 @@ var require_tree2 = __commonJS({
         bytes: {},
         matches: void 0
       };
-      const [currentKey, ...path6] = bytes;
+      const [currentKey, ...path9] = bytes;
       if (bytes.length === 0) {
         return {
           matches: [
@@ -27954,7 +27954,7 @@ var require_tree2 = __commonJS({
           bytes: {}
         };
       }
-      obj.bytes[currentKey] = exports.createComplexNode(typename, path6, info);
+      obj.bytes[currentKey] = exports.createComplexNode(typename, path9, info);
       return obj;
     };
     exports.createComplexNode = createComplexNode;
@@ -29651,12 +29651,12 @@ var require_dist5 = __commonJS({
       return Number(BigInt(userId) >> 22n) % 6;
     }
     __name(calculateUserDefaultAvatarIndex, "calculateUserDefaultAvatarIndex");
-    async function sleep(ms) {
+    async function sleep2(ms) {
       return new Promise((resolve) => {
         setTimeout(() => resolve(), ms);
       });
     }
-    __name(sleep, "sleep");
+    __name(sleep2, "sleep");
     function isBufferLike(value) {
       return value instanceof ArrayBuffer || value instanceof Uint8Array || value instanceof Uint8ClampedArray;
     }
@@ -30206,7 +30206,7 @@ ${flattened}` : error.message || flattened || "Unknown Error";
               `  Scope          : ${scope}`
             ].join("\n")
           );
-          await sleep(retryAfter);
+          await sleep2(retryAfter);
           return this.runRequest(routeId, url, options, requestData, retries);
         } else {
           const handled = await handleErrors(this.manager, res, method, url, requestData, retries);
@@ -30313,7 +30313,7 @@ ${flattened}` : error.message || flattened || "Unknown Error";
        * @param time - The amount of time to delay all requests for
        */
       async globalDelayFor(time) {
-        await sleep(time);
+        await sleep2(time);
         this.manager.globalDelay = null;
       }
       /**
@@ -30377,7 +30377,7 @@ ${flattened}` : error.message || flattened || "Unknown Error";
           } else {
             limit2 = this.limit;
             timeout = this.getTimeToReset(routeId);
-            delay = sleep(timeout);
+            delay = sleep2(timeout);
           }
           const rateLimitData = {
             global: isGlobal,
@@ -30496,7 +30496,7 @@ ${flattened}` : error.message || flattened || "Unknown Error";
             }
             this.#sublimitPromise?.resolve();
             this.#sublimitPromise = null;
-            await sleep(sublimitTimeout);
+            await sleep2(sublimitTimeout);
             let resolve;
             const promise = new Promise((res2) => resolve = res2);
             this.#sublimitPromise = { promise, resolve };
@@ -31365,22 +31365,319 @@ var require_dist6 = __commonJS({
 
 // src/daemon.ts
 var import_discord_rpc = __toESM(require_dist6(), 1);
+import crypto4 from "node:crypto";
 
-// src/state.ts
-import path5 from "node:path";
-
-// src/types.ts
-var DEFAULT_CONFIG = {
-  clientId: "1568484776703299726",
-  privacyMode: false,
-  privacyProfile: "balanced",
-  idleTimeoutSeconds: 300,
-  showRepoButton: true,
-  techStackIcons: "auto",
-  techStackIconSlot: "small",
-  showBranchUrl: true,
-  notifyMinSeconds: 180
+// src/circuit-breaker.ts
+var DEFAULT_FAIL_THRESHOLD = 3;
+var DEFAULT_BASE_COOLDOWN_MS = 3e4;
+var DEFAULT_MAX_COOLDOWN_MS = 3e5;
+var MAX_EXPONENT_SHIFT = 4;
+var MAX_ERROR_LENGTH = 256;
+function sanitizeFailureReason(reason) {
+  const collapsed = reason.replace(/[\r\n]+/g, " ").trim();
+  if (!collapsed) {
+    return void 0;
+  }
+  let sanitized = collapsed.replace(
+    /https?:\/\/(?:(?:ptb|canary)\.)?discord(?:app)?\.com\/api(?:\/v\d+)?\/webhooks\/\d+\/[^\s"']+/gi,
+    "https://discord.com/api/webhooks/***/***"
+  );
+  sanitized = sanitized.replace(/(https?:\/\/)[^/\s@]+@/gi, "$1***@");
+  if (sanitized.length > MAX_ERROR_LENGTH) {
+    return sanitized.slice(0, MAX_ERROR_LENGTH);
+  }
+  return sanitized;
+}
+var CircuitBreaker = class {
+  failThreshold;
+  baseCooldownMs;
+  maxCooldownMs;
+  now;
+  failCount = 0;
+  cooldownUntil = 0;
+  lastError;
+  lastFailureAt = 0;
+  constructor(options) {
+    const threshold = options?.failThreshold;
+    this.failThreshold = typeof threshold === "number" && Number.isFinite(threshold) && threshold >= 1 ? Math.floor(threshold) : DEFAULT_FAIL_THRESHOLD;
+    const baseCooldown = options?.baseCooldownMs;
+    this.baseCooldownMs = typeof baseCooldown === "number" && Number.isFinite(baseCooldown) && baseCooldown >= 0 ? baseCooldown : DEFAULT_BASE_COOLDOWN_MS;
+    const maxCooldown = options?.maxCooldownMs;
+    const resolvedMax = typeof maxCooldown === "number" && Number.isFinite(maxCooldown) && maxCooldown >= 0 ? maxCooldown : DEFAULT_MAX_COOLDOWN_MS;
+    this.maxCooldownMs = Math.max(this.baseCooldownMs, resolvedMax);
+    this.now = options?.now ?? (() => Date.now());
+  }
+  /**
+   * Returns true when closed or when the cooldown has elapsed (half-open probe allowed).
+   */
+  canAttempt() {
+    if (this.cooldownUntil === 0) {
+      return true;
+    }
+    return this.now() >= this.cooldownUntil;
+  }
+  /**
+   * Resets failure state after a successful operation or half-open probe.
+   */
+  recordSuccess() {
+    this.failCount = 0;
+    this.cooldownUntil = 0;
+    this.lastError = void 0;
+  }
+  /**
+   * Records a failure and opens (or extends) the cooldown window once `failThreshold` is reached.
+   */
+  recordFailure(reason) {
+    const ts = this.now();
+    this.failCount += 1;
+    this.lastFailureAt = ts;
+    if (typeof reason === "string") {
+      this.lastError = sanitizeFailureReason(reason);
+    }
+    if (this.failCount >= this.failThreshold) {
+      const exponent = Math.min(MAX_EXPONENT_SHIFT, this.failCount - this.failThreshold);
+      const cooldownMs = Math.min(this.maxCooldownMs, this.baseCooldownMs * Math.pow(2, exponent));
+      this.cooldownUntil = ts + cooldownMs;
+    }
+  }
+  /**
+   * Clears all failure counters, timestamps, and active cooldowns.
+   */
+  reset() {
+    this.failCount = 0;
+    this.cooldownUntil = 0;
+    this.lastError = void 0;
+    this.lastFailureAt = 0;
+  }
+  /**
+   * Returns a point-in-time snapshot of the breaker state.
+   */
+  getSnapshot() {
+    const ts = this.now();
+    const remainingMs = this.cooldownUntil > ts ? this.cooldownUntil - ts : 0;
+    return {
+      open: remainingMs > 0,
+      failCount: this.failCount,
+      cooldownUntil: this.cooldownUntil,
+      remainingMs,
+      lastError: this.lastError
+    };
+  }
 };
+
+// src/config.ts
+import fs2 from "node:fs";
+import os2 from "node:os";
+import path2 from "node:path";
+
+// src/fs-atomic.ts
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+var DEFAULT_FILE_MODE = 384;
+var RENAME_RETRY_DELAYS_MS = [15, 30, 60];
+var TRANSIENT_RENAME_ERRORS = /* @__PURE__ */ new Set(["EBUSY", "EPERM", "EACCES", "EEXIST"]);
+function isEnoent(err) {
+  return err?.code === "ENOENT";
+}
+function sleepSync(ms) {
+  const sab = new SharedArrayBuffer(4);
+  Atomics.wait(new Int32Array(sab), 0, 0, ms);
+}
+function relativeIfWithin(candidate, base) {
+  const rel = path.relative(base, candidate);
+  if (rel === "") {
+    return "";
+  }
+  if (rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+    return null;
+  }
+  return rel;
+}
+function resolveTrustedChainTarget(resolved, explicitStopRoot) {
+  if (explicitStopRoot !== void 0) {
+    const stopRoot = path.resolve(explicitStopRoot);
+    const rel = relativeIfWithin(resolved, stopRoot);
+    if (rel === null) {
+      throw new Error(`Path ${resolved} is outside stopRoot ${stopRoot}`);
+    }
+    return { stopRoot, checkTarget: resolved, rel };
+  }
+  for (const candidateRoot of [os.tmpdir(), os.homedir()]) {
+    const resolvedBase = path.resolve(candidateRoot);
+    let realBase = resolvedBase;
+    try {
+      realBase = fs.realpathSync(resolvedBase);
+    } catch {
+    }
+    const relFromReal = relativeIfWithin(resolved, realBase);
+    if (relFromReal !== null) {
+      return { stopRoot: realBase, checkTarget: resolved, rel: relFromReal };
+    }
+    const relFromRaw = relativeIfWithin(resolved, resolvedBase);
+    if (relFromRaw !== null) {
+      const checkTarget = relFromRaw === "" ? realBase : path.join(realBase, relFromRaw);
+      return { stopRoot: realBase, checkTarget, rel: relFromRaw };
+    }
+  }
+  const fsRoot = path.parse(resolved).root;
+  return {
+    stopRoot: fsRoot,
+    checkTarget: resolved,
+    rel: path.relative(fsRoot, resolved)
+  };
+}
+function assertRegularNonHardlinkedFile(stats, targetPath) {
+  if (!stats.isFile()) {
+    throw new Error(`Refusing non-regular file at ${targetPath}`);
+  }
+  if (stats.nlink > 1) {
+    throw new Error(`Refusing hardlinked file (nlink=${stats.nlink}) at ${targetPath}`);
+  }
+}
+function resolvePluginDataDir(options) {
+  const env = options?.env ?? process.env;
+  const raw = env.PLUGIN_DATA;
+  if (typeof raw === "string" && raw.trim().length > 0) {
+    return path.resolve(raw.trim());
+  }
+  const home = options?.homedir ?? os.homedir();
+  return path.join(home, ".gemini", "antigravity-discord-rpc");
+}
+function assertNotSymlinkSync(targetPath, label = "path") {
+  try {
+    const stats = fs.lstatSync(targetPath);
+    if (stats.isSymbolicLink()) {
+      throw new Error(`Refusing symbolic link for ${label}: ${targetPath}`);
+    }
+    return stats;
+  } catch (err) {
+    if (isEnoent(err)) {
+      return null;
+    }
+    throw err;
+  }
+}
+function assertNoSymlinkInChainSync(targetPath, options) {
+  const expectDir = options?.expectDir ?? false;
+  const resolved = path.resolve(targetPath);
+  const { stopRoot, checkTarget, rel } = resolveTrustedChainTarget(resolved, options?.stopRoot);
+  const segments = rel.length > 0 ? rel.split(path.sep).filter(Boolean) : [];
+  let cur = stopRoot;
+  for (const seg of segments) {
+    cur = path.join(cur, seg);
+    let stats;
+    try {
+      stats = fs.lstatSync(cur);
+    } catch (err) {
+      if (isEnoent(err)) {
+        return checkTarget;
+      }
+      throw err;
+    }
+    if (stats.isSymbolicLink()) {
+      throw new Error(`Refusing symbolic link in path: ${cur}`);
+    }
+  }
+  let finalStats;
+  try {
+    finalStats = fs.lstatSync(checkTarget);
+  } catch (err) {
+    if (isEnoent(err)) {
+      return checkTarget;
+    }
+    throw err;
+  }
+  if (finalStats.isSymbolicLink()) {
+    throw new Error(`Refusing symbolic link in path: ${checkTarget}`);
+  }
+  if (expectDir) {
+    if (!finalStats.isDirectory()) {
+      throw new Error(`Expected directory at ${checkTarget}`);
+    }
+  } else {
+    assertRegularNonHardlinkedFile(finalStats, checkTarget);
+  }
+  return checkTarget;
+}
+function writeFileAtomicSync(targetPath, content, options) {
+  const mode = options?.mode ?? DEFAULT_FILE_MODE;
+  const resolvedTarget = path.resolve(targetPath);
+  const rawDir = path.dirname(resolvedTarget);
+  assertNoSymlinkInChainSync(rawDir, { expectDir: true, stopRoot: options?.stopRoot });
+  fs.mkdirSync(rawDir, { recursive: true });
+  const safeDir = assertNoSymlinkInChainSync(rawDir, { expectDir: true, stopRoot: options?.stopRoot });
+  const safeTarget = assertNoSymlinkInChainSync(resolvedTarget, { expectDir: false, stopRoot: options?.stopRoot });
+  const base = path.basename(safeTarget);
+  const randomHex = crypto.randomBytes(6).toString("hex");
+  const tmpPath = path.join(safeDir, `.${base}.${process.pid}.${randomHex}.tmp`);
+  const data = Buffer.isBuffer(content) ? content : Buffer.from(content, "utf8");
+  let fd;
+  try {
+    fd = fs.openSync(tmpPath, "wx", mode);
+    let offset = 0;
+    while (offset < data.length) {
+      offset += fs.writeSync(fd, data, offset, data.length - offset);
+    }
+    try {
+      fs.fsyncSync(fd);
+    } catch {
+    }
+    try {
+      fs.chmodSync(tmpPath, mode);
+    } catch {
+    }
+    fs.closeSync(fd);
+    fd = void 0;
+    for (let attempt = 0; attempt <= RENAME_RETRY_DELAYS_MS.length; attempt++) {
+      const existing = assertNotSymlinkSync(safeTarget, "target");
+      if (existing) {
+        assertRegularNonHardlinkedFile(existing, safeTarget);
+      }
+      try {
+        fs.renameSync(tmpPath, safeTarget);
+        return;
+      } catch (err) {
+        const code = err?.code;
+        if (process.platform === "win32" && code && TRANSIENT_RENAME_ERRORS.has(code) && attempt < RENAME_RETRY_DELAYS_MS.length) {
+          sleepSync(RENAME_RETRY_DELAYS_MS[attempt]);
+          continue;
+        }
+        throw err;
+      }
+    }
+  } catch (err) {
+    if (fd !== void 0) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+      }
+      fd = void 0;
+    }
+    try {
+      fs.unlinkSync(tmpPath);
+    } catch {
+    }
+    throw err;
+  }
+}
+function resolveSafeWatchDir(dirPath) {
+  try {
+    if (typeof fs.realpathSync.native === "function") {
+      return fs.realpathSync.native(dirPath);
+    }
+  } catch {
+  }
+  try {
+    return fs.realpathSync(dirPath);
+  } catch {
+    return path.resolve(dirPath);
+  }
+}
+
+// src/config-schema.ts
+import crypto2 from "node:crypto";
 function parseTechStackIcons(raw) {
   if (typeof raw === "boolean") {
     return raw;
@@ -31426,47 +31723,14 @@ function resolveEffectivePrivacyProfile(config) {
   }
   return parsePrivacyProfile(config.privacyProfile) ?? DEFAULT_CONFIG.privacyProfile;
 }
-var DEFAULT_SUBAGENT_TTL_MS = 6e5;
-function decodeInitialPayload(raw) {
-  if (!raw || typeof raw !== "string") {
-    return null;
+function parseOptionalNonEmptyString(raw) {
+  if (typeof raw !== "string") {
+    return void 0;
   }
-  try {
-    const decoded = Buffer.from(raw, "base64").toString("utf-8");
-    const parsed = JSON.parse(decoded);
-    if (parsed && typeof parsed === "object" && typeof parsed.event === "string") {
-      return parsed;
-    }
-    return null;
-  } catch {
-    return null;
-  }
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : void 0;
 }
-
-// src/config.ts
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-var DEFAULT_WATCHDOG_TIMEOUT_MS = 18e5;
-function getGlobalConfigPath(homedir = os.homedir()) {
-  return path.join(homedir, ".gemini", "antigravity-discord-rpc.json");
-}
-function getWorkspaceConfigPath(cwd) {
-  return path.join(path.resolve(cwd), ".agents", "discord-rpc.json");
-}
-function normalizePrivacyLayer(target, rawProfile, rawPrivacyMode) {
-  const profile = typeof rawProfile === "string" ? parsePrivacyProfile(rawProfile) : void 0;
-  if (profile) {
-    target.privacyProfile = profile;
-    target.privacyMode = profile === "stealth";
-    return;
-  }
-  if (typeof rawPrivacyMode === "boolean") {
-    target.privacyMode = rawPrivacyMode;
-    target.privacyProfile = rawPrivacyMode ? "stealth" : "balanced";
-  }
-}
-function parseOptionalBoolean(raw, allowString = true) {
+function parseOptionalBoolean(raw, allowString) {
   if (typeof raw === "boolean") {
     return raw;
   }
@@ -31482,14 +31746,19 @@ function parseOptionalBoolean(raw, allowString = true) {
   }
   return void 0;
 }
-function parseOptionalNonEmptyString(raw) {
-  if (typeof raw !== "string") {
-    return void 0;
-  }
-  const trimmed = raw.trim();
-  return trimmed.length > 0 ? trimmed : void 0;
+function parseStrictJsonBoolean(raw) {
+  return parseOptionalBoolean(raw, false);
 }
-function parseOptionalPositiveInt(raw) {
+function parseEnvBoolean(raw) {
+  return parseOptionalBoolean(raw, true);
+}
+function parsePositiveFiniteNumber(raw) {
+  return typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? raw : void 0;
+}
+function parsePositiveIntNumber(raw) {
+  return typeof raw === "number" && Number.isInteger(raw) && raw > 0 ? raw : void 0;
+}
+function parsePositiveIntString(raw) {
   const trimmed = raw?.trim();
   if (trimmed && /^\d+$/.test(trimmed)) {
     const parsed = Number.parseInt(trimmed, 10);
@@ -31499,123 +31768,168 @@ function parseOptionalPositiveInt(raw) {
   }
   return void 0;
 }
-function assignCommonPluginOverrides(target, raw, allowStringBooleans) {
-  const clientId = parseOptionalNonEmptyString(raw.clientId);
-  if (clientId !== void 0) {
-    target.clientId = clientId;
+function parsePrivacyProfileFromJson(raw) {
+  return typeof raw === "string" ? parsePrivacyProfile(raw) : void 0;
+}
+var CONFIG_SCHEMA = {
+  clientId: {
+    key: "clientId",
+    envVar: "AGY_DISCORD_CLIENT_ID",
+    scope: "daemon",
+    inPluginConfig: true,
+    defaultValue: "1568484776703299726",
+    parseJson: parseOptionalNonEmptyString,
+    parseEnv: parseOptionalNonEmptyString
+  },
+  watchdogTimeoutSeconds: {
+    key: "watchdogTimeoutSeconds",
+    envVar: "AGY_DISCORD_WATCHDOG_TIMEOUT",
+    scope: "daemon",
+    inPluginConfig: false,
+    defaultValue: 1800,
+    parseJson: parsePositiveIntNumber,
+    parseEnv: parsePositiveIntString
+  },
+  subagentTtlSeconds: {
+    key: "subagentTtlSeconds",
+    envVar: "AGY_DISCORD_SUBAGENT_TTL",
+    scope: "daemon",
+    inPluginConfig: false,
+    defaultValue: 600,
+    parseJson: parsePositiveIntNumber,
+    parseEnv: parsePositiveIntString
+  },
+  webhookUrl: {
+    key: "webhookUrl",
+    envVar: "AGY_DISCORD_WEBHOOK_URL",
+    scope: "global",
+    inPluginConfig: true,
+    parseJson: parseOptionalNonEmptyString,
+    parseEnv: parseOptionalNonEmptyString
+  },
+  logEnabled: {
+    key: "logEnabled",
+    envVar: "AGY_DISCORD_LOG_ENABLED",
+    scope: "global",
+    inPluginConfig: true,
+    defaultValue: true,
+    parseJson: parseStrictJsonBoolean,
+    parseEnv: parseEnvBoolean
+  },
+  privacyProfile: {
+    key: "privacyProfile",
+    envVar: "AGY_DISCORD_PRIVACY_PROFILE",
+    scope: "workspace",
+    inPluginConfig: true,
+    defaultValue: "balanced",
+    parseJson: parsePrivacyProfileFromJson,
+    parseEnv: parsePrivacyProfile
+  },
+  privacyMode: {
+    key: "privacyMode",
+    envVar: "AGY_DISCORD_PRIVACY_MODE",
+    scope: "workspace",
+    inPluginConfig: true,
+    defaultValue: false,
+    parseJson: parseStrictJsonBoolean,
+    parseEnv: parseEnvBoolean
+  },
+  idleTimeoutSeconds: {
+    key: "idleTimeoutSeconds",
+    envVar: "AGY_DISCORD_IDLE_TIMEOUT",
+    scope: "workspace",
+    inPluginConfig: true,
+    defaultValue: 300,
+    parseJson: parsePositiveFiniteNumber,
+    parseEnv: parsePositiveIntString
+  },
+  showRepoButton: {
+    key: "showRepoButton",
+    envVar: "AGY_DISCORD_SHOW_REPO_BUTTON",
+    scope: "workspace",
+    inPluginConfig: true,
+    defaultValue: true,
+    parseJson: parseStrictJsonBoolean,
+    parseEnv: parseEnvBoolean
+  },
+  techStackIcons: {
+    key: "techStackIcons",
+    envVar: "AGY_DISCORD_TECH_STACK_ICONS",
+    scope: "workspace",
+    inPluginConfig: true,
+    defaultValue: "auto",
+    parseJson: parseTechStackIcons,
+    parseEnv: parseTechStackIcons
+  },
+  techStackIconSlot: {
+    key: "techStackIconSlot",
+    envVar: "AGY_DISCORD_TECH_STACK_ICON_SLOT",
+    scope: "workspace",
+    inPluginConfig: true,
+    defaultValue: "small",
+    parseJson: parseTechStackIconSlot,
+    parseEnv: parseTechStackIconSlot
+  },
+  showBranchUrl: {
+    key: "showBranchUrl",
+    envVar: "AGY_DISCORD_SHOW_BRANCH_URL",
+    scope: "workspace",
+    inPluginConfig: true,
+    defaultValue: true,
+    parseJson: parseStrictJsonBoolean,
+    parseEnv: parseEnvBoolean
+  },
+  customButtonLabel: {
+    key: "customButtonLabel",
+    envVar: "AGY_DISCORD_CUSTOM_BUTTON_LABEL",
+    scope: "workspace",
+    inPluginConfig: true,
+    parseJson: parseOptionalNonEmptyString,
+    parseEnv: parseOptionalNonEmptyString
+  },
+  customButtonUrl: {
+    key: "customButtonUrl",
+    envVar: "AGY_DISCORD_CUSTOM_BUTTON_URL",
+    scope: "workspace",
+    inPluginConfig: true,
+    parseJson: parseOptionalNonEmptyString,
+    parseEnv: parseOptionalNonEmptyString
+  },
+  notifyMinSeconds: {
+    key: "notifyMinSeconds",
+    envVar: "AGY_DISCORD_NOTIFY_MIN_SECONDS",
+    scope: "workspace",
+    inPluginConfig: true,
+    defaultValue: 180,
+    parseJson: parsePositiveIntNumber,
+    parseEnv: parsePositiveIntString
   }
-  normalizePrivacyLayer(
-    target,
-    raw.privacyProfile,
-    parseOptionalBoolean(raw.privacyMode, allowStringBooleans)
-  );
-  const showRepoButton = parseOptionalBoolean(raw.showRepoButton, allowStringBooleans);
-  if (showRepoButton !== void 0) {
-    target.showRepoButton = showRepoButton;
+};
+var SCHEMA_ENTRIES = Object.values(CONFIG_SCHEMA);
+function buildDefaultConfig() {
+  const defaults = {};
+  for (const entry of SCHEMA_ENTRIES) {
+    if (entry.inPluginConfig && "defaultValue" in entry && entry.defaultValue !== void 0) {
+      defaults[entry.key] = entry.defaultValue;
+    }
   }
-  const techStackIcons = parseTechStackIcons(raw.techStackIcons);
-  if (techStackIcons !== void 0) {
-    target.techStackIcons = techStackIcons;
-  }
-  const techStackIconSlot = parseTechStackIconSlot(raw.techStackIconSlot);
-  if (techStackIconSlot !== void 0) {
-    target.techStackIconSlot = techStackIconSlot;
-  }
-  const showBranchUrl = parseOptionalBoolean(raw.showBranchUrl, allowStringBooleans);
-  if (showBranchUrl !== void 0) {
-    target.showBranchUrl = showBranchUrl;
-  }
-  const customButtonLabel = parseOptionalNonEmptyString(raw.customButtonLabel);
-  if (customButtonLabel !== void 0) {
-    target.customButtonLabel = customButtonLabel;
-  }
-  const customButtonUrl = parseOptionalNonEmptyString(raw.customButtonUrl);
-  if (customButtonUrl !== void 0) {
-    target.customButtonUrl = customButtonUrl;
-  }
-  const webhookUrl = parseOptionalNonEmptyString(raw.webhookUrl);
-  if (webhookUrl !== void 0) {
-    target.webhookUrl = webhookUrl;
+  return defaults;
+}
+var DEFAULT_CONFIG = buildDefaultConfig();
+var DEFAULT_WATCHDOG_TIMEOUT_MS = CONFIG_SCHEMA.watchdogTimeoutSeconds.defaultValue * 1e3;
+var DEFAULT_SUBAGENT_TTL_MS = CONFIG_SCHEMA.subagentTtlSeconds.defaultValue * 1e3;
+var WORKSPACE_OVERRIDE_KEYS = SCHEMA_ENTRIES.filter((entry) => entry.scope === "workspace").map((entry) => entry.key);
+var GLOBAL_PLUGIN_OVERRIDE_KEYS = SCHEMA_ENTRIES.filter((entry) => entry.inPluginConfig).map((entry) => entry.key);
+function normalizePrivacyCoupling(overrides) {
+  if (overrides.privacyProfile !== void 0) {
+    overrides.privacyMode = overrides.privacyProfile === "stealth";
+  } else if (overrides.privacyMode !== void 0) {
+    overrides.privacyProfile = overrides.privacyMode ? "stealth" : "balanced";
   }
 }
-function loadConfigFile(filePath) {
-  try {
-    const raw = fs.readFileSync(filePath, "utf-8").replace(/^\uFEFF/, "");
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      return {};
-    }
-    const data = parsed;
-    const overrides = {};
-    assignCommonPluginOverrides(overrides, data, false);
-    if (typeof data.idleTimeoutSeconds === "number" && Number.isFinite(data.idleTimeoutSeconds) && data.idleTimeoutSeconds > 0) {
-      overrides.idleTimeoutSeconds = data.idleTimeoutSeconds;
-    }
-    if (typeof data.watchdogTimeoutSeconds === "number" && Number.isInteger(data.watchdogTimeoutSeconds) && data.watchdogTimeoutSeconds > 0) {
-      overrides.watchdogTimeoutSeconds = data.watchdogTimeoutSeconds;
-    }
-    if (typeof data.subagentTtlSeconds === "number" && Number.isInteger(data.subagentTtlSeconds) && data.subagentTtlSeconds > 0) {
-      overrides.subagentTtlSeconds = data.subagentTtlSeconds;
-    }
-    if (typeof data.notifyMinSeconds === "number" && Number.isInteger(data.notifyMinSeconds) && data.notifyMinSeconds > 0) {
-      overrides.notifyMinSeconds = data.notifyMinSeconds;
-    }
-    return overrides;
-  } catch {
-    return {};
-  }
-}
-function parseConfigOverridesFromEnv(env = process.env) {
-  const overrides = {};
-  assignCommonPluginOverrides(
-    overrides,
-    {
-      clientId: env.AGY_DISCORD_CLIENT_ID,
-      privacyProfile: env.AGY_DISCORD_PRIVACY_PROFILE,
-      privacyMode: env.AGY_DISCORD_PRIVACY_MODE,
-      showRepoButton: env.AGY_DISCORD_SHOW_REPO_BUTTON,
-      techStackIcons: env.AGY_DISCORD_TECH_STACK_ICONS,
-      techStackIconSlot: env.AGY_DISCORD_TECH_STACK_ICON_SLOT,
-      showBranchUrl: env.AGY_DISCORD_SHOW_BRANCH_URL,
-      customButtonLabel: env.AGY_DISCORD_CUSTOM_BUTTON_LABEL,
-      customButtonUrl: env.AGY_DISCORD_CUSTOM_BUTTON_URL,
-      webhookUrl: env.AGY_DISCORD_WEBHOOK_URL
-    },
-    true
-  );
-  const idleTimeoutSeconds = parseOptionalPositiveInt(env.AGY_DISCORD_IDLE_TIMEOUT);
-  if (idleTimeoutSeconds !== void 0) {
-    overrides.idleTimeoutSeconds = idleTimeoutSeconds;
-  }
-  const watchdogTimeoutSeconds = parseOptionalPositiveInt(env.AGY_DISCORD_WATCHDOG_TIMEOUT);
-  if (watchdogTimeoutSeconds !== void 0) {
-    overrides.watchdogTimeoutSeconds = watchdogTimeoutSeconds;
-  }
-  const subagentTtlSeconds = parseOptionalPositiveInt(env.AGY_DISCORD_SUBAGENT_TTL);
-  if (subagentTtlSeconds !== void 0) {
-    overrides.subagentTtlSeconds = subagentTtlSeconds;
-  }
-  const notifyMinSeconds = parseOptionalPositiveInt(env.AGY_DISCORD_NOTIFY_MIN_SECONDS);
-  if (notifyMinSeconds !== void 0) {
-    overrides.notifyMinSeconds = notifyMinSeconds;
-  }
-  return overrides;
-}
-var WORKSPACE_OVERRIDE_KEYS = [
-  "privacyProfile",
-  "privacyMode",
-  "idleTimeoutSeconds",
-  "showRepoButton",
-  "techStackIcons",
-  "techStackIconSlot",
-  "showBranchUrl",
-  "customButtonLabel",
-  "customButtonUrl",
-  "notifyMinSeconds"
-];
-function toWorkspaceOverrides(overrides) {
+function pickPluginKeys(overrides, keys) {
   const result = {};
-  for (const key of WORKSPACE_OVERRIDE_KEYS) {
+  for (const key of keys) {
     const value = overrides[key];
     if (value !== void 0) {
       result[key] = value;
@@ -31623,15 +31937,185 @@ function toWorkspaceOverrides(overrides) {
   }
   return result;
 }
+function toWorkspaceOverrides(overrides) {
+  return pickPluginKeys(overrides, WORKSPACE_OVERRIDE_KEYS);
+}
 function toPluginOverrides(overrides) {
-  const result = toWorkspaceOverrides(overrides);
-  if (overrides.clientId !== void 0) {
-    result.clientId = overrides.clientId;
+  return pickPluginKeys(overrides, GLOBAL_PLUGIN_OVERRIDE_KEYS);
+}
+function parseConfigObject(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return {};
   }
-  if (overrides.webhookUrl !== void 0) {
-    result.webhookUrl = overrides.webhookUrl;
+  const data = raw;
+  const overrides = {};
+  for (const entry of SCHEMA_ENTRIES) {
+    const parsed = entry.parseJson(data[entry.key]);
+    if (parsed !== void 0) {
+      overrides[entry.key] = parsed;
+    }
   }
-  return result;
+  normalizePrivacyCoupling(overrides);
+  return overrides;
+}
+function parseConfigOverridesFromEnv(env = process.env) {
+  const overrides = {};
+  for (const entry of SCHEMA_ENTRIES) {
+    const parsed = entry.parseEnv(env[entry.envVar]);
+    if (parsed !== void 0) {
+      overrides[entry.key] = parsed;
+    }
+  }
+  normalizePrivacyCoupling(overrides);
+  return overrides;
+}
+function canonicalizeValue(value) {
+  if (Array.isArray(value)) {
+    return value.map((item) => canonicalizeValue(item));
+  }
+  if (value && typeof value === "object") {
+    const record = value;
+    const sorted = {};
+    for (const key of Object.keys(record).sort()) {
+      const prop = record[key];
+      if (prop !== void 0) {
+        sorted[key] = canonicalizeValue(prop);
+      }
+    }
+    return sorted;
+  }
+  return value;
+}
+function computeConfigFingerprint(objOrRaw) {
+  if (objOrRaw === void 0 || objOrRaw === null) {
+    return "";
+  }
+  let target = objOrRaw;
+  if (typeof objOrRaw === "string") {
+    const trimmed = objOrRaw.replace(/^\uFEFF/, "").trim();
+    if (trimmed.length === 0) {
+      return "";
+    }
+    try {
+      target = JSON.parse(trimmed);
+    } catch {
+      return "";
+    }
+  }
+  if (target === null || typeof target !== "object" || Array.isArray(target)) {
+    return "";
+  }
+  try {
+    const serialized = JSON.stringify(canonicalizeValue(target));
+    if (typeof serialized !== "string") {
+      return "";
+    }
+    return crypto2.createHash("sha256").update(serialized, "utf8").digest("hex");
+  } catch {
+    return "";
+  }
+}
+var ConfigFingerprintTracker = class {
+  _lastKnownHash = "";
+  _selfWrittenHash = "";
+  constructor(initialObjOrRaw) {
+    if (initialObjOrRaw !== void 0) {
+      this._lastKnownHash = computeConfigFingerprint(initialObjOrRaw);
+    }
+  }
+  get lastHash() {
+    return this._lastKnownHash;
+  }
+  get selfHash() {
+    return this._selfWrittenHash;
+  }
+  setBaseline(objOrRaw) {
+    const hash = computeConfigFingerprint(objOrRaw);
+    this._lastKnownHash = hash;
+    this._selfWrittenHash = "";
+    return hash;
+  }
+  markSelfWrite(objOrRaw) {
+    const hash = computeConfigFingerprint(objOrRaw);
+    if (hash) {
+      this._selfWrittenHash = hash;
+      this._lastKnownHash = hash;
+    }
+    return hash;
+  }
+  checkAndUpdate(objOrRaw) {
+    const hash = computeConfigFingerprint(objOrRaw);
+    if (!hash) {
+      return { changed: false, hash: "", isSelfWrite: false };
+    }
+    if (this._selfWrittenHash && hash === this._selfWrittenHash) {
+      this._selfWrittenHash = "";
+      this._lastKnownHash = hash;
+      return { changed: false, hash, isSelfWrite: true };
+    }
+    this._selfWrittenHash = "";
+    if (hash === this._lastKnownHash) {
+      return { changed: false, hash, isSelfWrite: false };
+    }
+    this._lastKnownHash = hash;
+    return { changed: true, hash, isSelfWrite: false };
+  }
+};
+
+// src/config.ts
+var DEFAULT_WATCH_DEBOUNCE_MS = 150;
+function isEnoent2(err) {
+  return err?.code === "ENOENT";
+}
+function matchesWatchedFilename(filename, targetBasename) {
+  if (filename === null || filename === void 0) {
+    return true;
+  }
+  const rawName = Buffer.isBuffer(filename) ? filename.toString("utf8") : filename;
+  if (!rawName) {
+    return true;
+  }
+  const eventBase = path2.basename(rawName);
+  if (process.platform === "win32") {
+    return eventBase.toLowerCase() === targetBasename.toLowerCase();
+  }
+  return eventBase === targetBasename;
+}
+function getGlobalConfigPath(homedir = os2.homedir()) {
+  return path2.join(homedir, ".gemini", "antigravity-discord-rpc.json");
+}
+function getWorkspaceConfigPath(cwd) {
+  return path2.join(path2.resolve(cwd), ".agents", "discord-rpc.json");
+}
+function loadConfigFileStrict(filePath) {
+  let raw;
+  try {
+    raw = fs2.readFileSync(filePath, "utf-8").replace(/^\uFEFF/, "");
+  } catch (err) {
+    if (isEnoent2(err)) {
+      return { ok: false, missing: true, overrides: {} };
+    }
+    return { ok: false, overrides: {} };
+  }
+  if (raw.trim().length === 0) {
+    return { ok: false, overrides: {} };
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return { ok: false, overrides: {} };
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { ok: false, overrides: {} };
+  }
+  return {
+    ok: true,
+    overrides: parseConfigObject(parsed)
+  };
+}
+function loadConfigFile(filePath) {
+  return loadConfigFileStrict(filePath).overrides;
 }
 function loadDaemonConfig(options = {}) {
   const env = options.env ?? process.env;
@@ -31655,9 +32139,295 @@ function loadDaemonConfig(options = {}) {
     subagentTtlMs: subagentTtlSeconds !== void 0 ? subagentTtlSeconds * 1e3 : DEFAULT_SUBAGENT_TTL_MS
   };
 }
+var GlobalConfigWatcher = class {
+  globalConfigPath;
+  debounceMs;
+  onChange;
+  onWarning;
+  tracker = new ConfigFingerprintTracker();
+  watcher = null;
+  debounceTimer = null;
+  constructor(options) {
+    this.globalConfigPath = path2.resolve(options.globalConfigPath ?? getGlobalConfigPath());
+    this.debounceMs = typeof options.debounceMs === "number" && Number.isFinite(options.debounceMs) && options.debounceMs >= 0 ? options.debounceMs : DEFAULT_WATCH_DEBOUNCE_MS;
+    this.onChange = options.onChange;
+    this.onWarning = options.onWarning;
+  }
+  start() {
+    if (this.watcher) {
+      return;
+    }
+    const initial = loadConfigFileStrict(this.globalConfigPath);
+    this.tracker.setBaseline(initial.ok ? toPluginOverrides(initial.overrides) : {});
+    const watchDir = resolveSafeWatchDir(path2.dirname(this.globalConfigPath));
+    const targetBasename = path2.basename(this.globalConfigPath);
+    try {
+      if (!fs2.existsSync(watchDir)) {
+        return;
+      }
+      const watcher = fs2.watch(watchDir, { persistent: false }, (_eventType, filename) => {
+        if (!matchesWatchedFilename(filename, targetBasename)) {
+          return;
+        }
+        this.scheduleReload();
+      });
+      watcher.on("error", () => {
+        this.onWarning?.("Global config directory watcher encountered an error; stopping watcher.");
+        this.stop();
+      });
+      this.watcher = watcher;
+    } catch {
+    }
+  }
+  stop() {
+    if (this.debounceTimer) {
+      clearTimeout(this.debounceTimer);
+      this.debounceTimer = null;
+    }
+    if (this.watcher) {
+      try {
+        this.watcher.close();
+      } catch {
+      }
+      this.watcher = null;
+    }
+  }
+  scheduleReload() {
+    if (!this.watcher) {
+      return;
+    }
+    if (this.debounceTimer) {
+      clearTimeout(this.debounceTimer);
+    }
+    this.debounceTimer = setTimeout(() => {
+      this.debounceTimer = null;
+      if (!this.watcher) {
+        return;
+      }
+      this.handleReload();
+    }, this.debounceMs);
+    this.debounceTimer.unref?.();
+  }
+  handleReload() {
+    const loaded = loadConfigFileStrict(this.globalConfigPath);
+    if (loaded.missing) {
+      const result2 = this.tracker.checkAndUpdate({});
+      if (result2.changed) {
+        this.onChange({});
+      }
+      return;
+    }
+    if (!loaded.ok) {
+      this.onWarning?.(
+        `Ignoring malformed or incomplete global config (${path2.basename(this.globalConfigPath)}); keeping previous configuration.`
+      );
+      return;
+    }
+    const pluginOverrides = toPluginOverrides(loaded.overrides);
+    const result = this.tracker.checkAndUpdate(pluginOverrides);
+    if (result.changed) {
+      this.onChange(pluginOverrides);
+    }
+  }
+};
+
+// src/ipc.ts
+import net from "node:net";
+import fs3 from "node:fs";
+function getIpcAddress() {
+  if (process.env.AGY_IPC_PATH) {
+    return process.env.AGY_IPC_PATH;
+  }
+  if (process.env.AGY_DISCORD_RPC_PIPE) {
+    return process.env.AGY_DISCORD_RPC_PIPE;
+  }
+  return process.platform === "win32" ? "\\\\.\\pipe\\agy-discord-rpc" : "/tmp/agy-discord-rpc.sock";
+}
+var IpcServer = class {
+  path;
+  onMessage;
+  server = null;
+  connections = /* @__PURE__ */ new Set();
+  _isListening = false;
+  constructor(socketPath) {
+    this.path = socketPath || getIpcAddress();
+  }
+  get isListening() {
+    return this._isListening;
+  }
+  /**
+   * Starts listening on the configured named pipe or Unix socket.
+   */
+  async start() {
+    if (this._isListening) return;
+    if (process.platform !== "win32" && fs3.existsSync(this.path)) {
+      const active = await probeSocketActive(this.path, 50);
+      if (active) {
+        const err = new Error(`EADDRINUSE: address already in use ${this.path}`);
+        err.code = "EADDRINUSE";
+        throw err;
+      }
+      try {
+        fs3.unlinkSync(this.path);
+      } catch {
+      }
+    }
+    return new Promise((resolve, reject) => {
+      const server = net.createServer((socket) => {
+        this.connections.add(socket);
+        let buffer = "";
+        socket.on("data", async (chunk) => {
+          buffer += chunk.toString("utf-8");
+          const lines = buffer.split("\n");
+          buffer = lines.pop() ?? "";
+          for (const line of lines) {
+            const trimmed = line.trim();
+            if (!trimmed) continue;
+            try {
+              const payload = JSON.parse(trimmed);
+              if (this.onMessage) {
+                await this.onMessage(payload);
+              }
+              socket.write(JSON.stringify({ ok: true }) + "\n");
+            } catch {
+              socket.write(JSON.stringify({ error: "invalid_json" }) + "\n");
+            }
+          }
+        });
+        socket.on("error", () => {
+          this.connections.delete(socket);
+        });
+        socket.on("close", () => {
+          this.connections.delete(socket);
+        });
+      });
+      server.once("error", (err) => {
+        this._isListening = false;
+        reject(err);
+      });
+      server.listen(this.path, () => {
+        this._isListening = true;
+        this.server = server;
+        resolve();
+      });
+    });
+  }
+  /**
+   * Closes all active connections and terminates the IPC server.
+   */
+  async stop() {
+    if (!this.server && !this._isListening) return;
+    for (const sock of this.connections) {
+      try {
+        sock.destroy();
+      } catch {
+      }
+    }
+    this.connections.clear();
+    return new Promise((resolve) => {
+      if (!this.server) {
+        this._isListening = false;
+        resolve();
+        return;
+      }
+      this.server.close(() => {
+        this._isListening = false;
+        this.server = null;
+        if (process.platform !== "win32" && fs3.existsSync(this.path)) {
+          try {
+            fs3.unlinkSync(this.path);
+          } catch {
+          }
+        }
+        resolve();
+      });
+    });
+  }
+};
+function sendIpcMessage(payload, timeoutMs = 1e3, socketPath) {
+  return new Promise((resolve) => {
+    const targetPath = socketPath || getIpcAddress();
+    let settled = false;
+    let client;
+    try {
+      client = net.createConnection(targetPath);
+    } catch {
+      resolve(false);
+      return;
+    }
+    const finish = (result) => {
+      if (!settled) {
+        settled = true;
+        try {
+          client.destroy();
+        } catch {
+        }
+        resolve(result);
+      }
+    };
+    client.setTimeout(timeoutMs);
+    client.on("connect", () => {
+      const data = JSON.stringify(payload) + "\n";
+      client.write(data, "utf-8");
+    });
+    client.on("data", () => {
+      finish(true);
+    });
+    client.on("end", () => {
+      finish(true);
+    });
+    client.on("timeout", () => {
+      finish(false);
+    });
+    client.on("error", () => {
+      finish(false);
+    });
+  });
+}
+function probeSocketActive(socketPath, timeoutMs = 50) {
+  return new Promise((resolve) => {
+    let settled = false;
+    let client = null;
+    const finish = (result) => {
+      if (!settled) {
+        settled = true;
+        if (client) {
+          try {
+            client.setTimeout(0);
+          } catch {
+          }
+          client.removeAllListeners();
+          client.on("error", () => {
+          });
+          try {
+            client.destroy();
+          } catch {
+          }
+        }
+        resolve(result);
+      }
+    };
+    try {
+      client = net.createConnection(socketPath);
+      client.setTimeout(timeoutMs);
+      client.once("connect", () => finish(true));
+      client.once("timeout", () => finish(false));
+      client.once("error", () => finish(false));
+      client.once("close", () => finish(false));
+    } catch {
+      finish(false);
+    }
+  });
+}
+
+// src/logger.ts
+import fs4 from "node:fs";
+import os4 from "node:os";
+import path4 from "node:path";
 
 // src/sanitizer.ts
-import path2 from "node:path";
+import os3 from "node:os";
+import path3 from "node:path";
 function sanitizeGitUrl(rawUrl) {
   if (!rawUrl || typeof rawUrl !== "string") {
     return void 0;
@@ -31691,6 +32461,77 @@ function sanitizeGitUrl(rawUrl) {
     return void 0;
   }
 }
+var RAW_TOKEN_PATTERNS = [
+  /\bsk-[A-Za-z0-9_-]{6,}\b/g,
+  /\bAIza[A-Za-z0-9_-]{12,}\b/g,
+  /\bxai-[A-Za-z0-9_-]{8,}\b/g,
+  /\bgithub_pat_[A-Za-z0-9_]{12,}\b/g,
+  /\bgh[pousr]_[A-Za-z0-9_]{12,}\b/g,
+  /\bglpat-[A-Za-z0-9_-]{20,}\b/g
+];
+function scrubSecrets(text, inlineUrlReplacement) {
+  if (!text || typeof text !== "string") {
+    return "";
+  }
+  let sanitized = text;
+  sanitized = sanitized.replace(
+    /https?:\/\/(?:(?:ptb|canary)\.)?discord(?:app)?\.com\/api(?:\/v\d+)?\/webhooks\/\d+\/[^\s"']+/gi,
+    "https://discord.com/api/webhooks/***/***"
+  );
+  sanitized = sanitized.replace(/(https?:\/\/)[^/\s@]+@/gi, inlineUrlReplacement);
+  sanitized = sanitized.replace(
+    /([?&](?:token|auth|signature|key|secret)=)[^&\s#"']+/gi,
+    "$1***"
+  );
+  sanitized = sanitized.replace(
+    /(\b(?:token|password|pass|secret|api[_-]?key|access[_-]?token|auth[_-]?token|private[_-]?key)\b\s*[:=]\s*)('[^']*'|"[^"]*"|[^\s'";&|]+)/gi,
+    "$1***"
+  );
+  sanitized = sanitized.replace(
+    /(^|\s)(--token|--password|--secret|--api[_-]?key)(\s+|=\s*)('[^']*'|"[^"]*"|[^\s'";&|]+)/gi,
+    "$1$2$3***"
+  );
+  sanitized = sanitized.replace(/(Bearer\s+)[A-Za-z0-9_.~+/=-]+/gi, "$1***");
+  for (const pattern of RAW_TOKEN_PATTERNS) {
+    sanitized = sanitized.replace(pattern, "***");
+  }
+  return sanitized;
+}
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+function sanitizeSecretText(text) {
+  return scrubSecrets(text, "$1***@");
+}
+function sanitizeHomeDirPaths(text, homeDir = os3.homedir()) {
+  if (!text || typeof text !== "string") {
+    return "";
+  }
+  if (!homeDir || typeof homeDir !== "string" || homeDir.length < 4) {
+    return text;
+  }
+  const trimmedHome = homeDir.replace(/[\\/]+$/, "");
+  if (trimmedHome.length < 4) {
+    return text;
+  }
+  const forward = trimmedHome.replace(/\\/g, "/");
+  const backslash = trimmedHome.replace(/\//g, "\\");
+  const jsonEscaped = backslash.replace(/\\/g, "\\\\");
+  const variants = Array.from(/* @__PURE__ */ new Set([trimmedHome, forward, backslash, jsonEscaped])).filter(Boolean).sort((a, b) => b.length - a.length);
+  if (variants.length === 0) {
+    return text;
+  }
+  const flags = process.platform === "win32" ? "gi" : "g";
+  const pattern = new RegExp(variants.map(escapeRegExp).join("|"), flags);
+  return text.replace(pattern, "<USER_HOME>");
+}
+function sanitizeLogLine(text, homeDir = os3.homedir()) {
+  if (!text || typeof text !== "string") {
+    return "";
+  }
+  const collapsed = text.replace(/[\r\n]+/g, " ");
+  return sanitizeHomeDirPaths(sanitizeSecretText(collapsed), homeDir);
+}
 function sanitizeCommand(command, privacyMode = false) {
   if (!command || typeof command !== "string") {
     return "";
@@ -31710,31 +32551,58 @@ function sanitizeCommand(command, privacyMode = false) {
     } else {
       firstToken = trimmed.split(/\s+/)[0];
     }
-    const base = path2.basename(firstToken.replace(/\\/g, "/"));
+    const base = path3.basename(firstToken.replace(/\\/g, "/"));
     return base.replace(/\.(exe|cmd|bat)$/i, "") || firstToken;
   }
-  let sanitized = command;
-  sanitized = sanitized.replace(/(https?:\/\/)[^/\s@]+@/gi, "$1");
-  sanitized = sanitized.replace(
-    /(\b(?:token|password|pass|secret|api[_-]?key|access[_-]?token|auth[_-]?token|private[_-]?key)\b\s*[:=]\s*)('[^']*'|"[^"]*"|[^\s;&|]+)/gi,
-    "$1***"
-  );
-  sanitized = sanitized.replace(
-    /(^|\s)(--token|--password|--secret|--api[_-]?key)(\s+|=\s*)('[^']*'|"[^"]*"|[^\s;&|]+)/gi,
-    "$1$2$3***"
-  );
-  sanitized = sanitized.replace(/(Bearer\s+)[A-Za-z0-9_.~+/-]+/gi, "$1***");
-  sanitized = sanitized.replace(/\bgh[pousr]_[A-Za-z0-9_]{36,}\b/g, "***");
-  sanitized = sanitized.replace(/\bglpat-[A-Za-z0-9_-]{20,}\b/g, "***");
-  return sanitized;
+  return scrubSecrets(command, "$1");
 }
-var SENSITIVE_DOTFILES = /* @__PURE__ */ new Set([
+var SENSITIVE_DIR_SEGMENTS = /* @__PURE__ */ new Set([
+  ".ssh",
+  ".aws",
+  ".gnupg",
+  ".kube",
+  ".azure"
+]);
+var SENSITIVE_SYSTEM_SUBPATHS = [
+  /^\/etc\/(?:shadow|gshadow|master\.passwd|sudoers)(?:\/|$)/,
+  /(?:^|\/)windows\/system32\/config\/(?:sam|system|security)(?:\/|$)/,
+  /(?:^|\/)\.config\/(?:gcloud|gh)(?:\/|$)/,
+  /(?:^|\/)library\/keychains(?:\/|$)/,
+  /(?:^|\/)\.gemini\/config\/(?:config|mcp_config)\.json$/,
+  /(?:^|\/)\.gemini\/antigravity\/state\.vscdb$/,
+  /(?:^|\/)\.gemini\/antigravity\/conversations(?:\/|$)/
+];
+var SENSITIVE_BASENAMES = /* @__PURE__ */ new Set([
   ".npmrc",
   ".pypirc",
   ".netrc",
   ".htpasswd",
-  ".pgpass"
+  ".pgpass",
+  ".git-credentials",
+  ".claude.json",
+  "kubeconfig",
+  "mcp_config.json",
+  "oauth_creds.json",
+  "google_accounts.json",
+  "secrets.json",
+  "credentials.json",
+  "auth.json",
+  "token.json",
+  "keys.txt",
+  "state.vscdb",
+  "transcript.jsonl",
+  "transcript_full.jsonl",
+  "cookies",
+  "cookies-journal",
+  "login data",
+  "login data-journal",
+  "local state",
+  "web data",
+  "antigravity-discord-rpc.json"
 ]);
+var SENSITIVE_EXTENSIONS_RE = /\.(pem|key|p12|pfx|jks|keystore|ppk|kdbx|ovpn|vscdb|sqlite|sqlite3|db)$/i;
+var SSH_PUBLIC_KEY_RE = /^id_(rsa|ed25519|ecdsa|dsa)(?:_sk)?\.pub$/i;
+var SSH_PRIVATE_KEY_RE = /^id_(rsa|ed25519|ecdsa|dsa)(?:_sk)?(?:\.(?!pub$).*)?$/i;
 function isSensitiveFilename(filePath) {
   if (!filePath || typeof filePath !== "string") {
     return false;
@@ -31743,20 +32611,39 @@ function isSensitiveFilename(filePath) {
   if (!trimmed) {
     return false;
   }
-  const base = path2.basename(trimmed.replace(/\\/g, "/")).toLowerCase();
+  const normalized = trimmed.replace(/\\/g, "/");
+  const lower = normalized.toLowerCase();
+  const base = path3.posix.basename(lower);
   if (!base) {
     return false;
+  }
+  const segments = lower.split("/").filter(Boolean);
+  for (const seg of segments) {
+    if (seg === ".ssh") {
+      if (!SSH_PUBLIC_KEY_RE.test(base)) {
+        return true;
+      }
+      continue;
+    }
+    if (SENSITIVE_DIR_SEGMENTS.has(seg)) {
+      return true;
+    }
+  }
+  for (const pattern of SENSITIVE_SYSTEM_SUBPATHS) {
+    if (pattern.test(lower)) {
+      return true;
+    }
   }
   if (/^\.env(\.|$)/i.test(base)) {
     return true;
   }
-  if (/\.(pem|key|p12|pfx|jks|keystore|ppk)$/i.test(base)) {
+  if (SENSITIVE_EXTENSIONS_RE.test(base)) {
     return true;
   }
-  if (/^id_(rsa|ed25519|ecdsa|dsa)(?:\.(?!pub$).*)?$/i.test(base)) {
+  if (SSH_PRIVATE_KEY_RE.test(base)) {
     return true;
   }
-  if (SENSITIVE_DOTFILES.has(base)) {
+  if (SENSITIVE_BASENAMES.has(base)) {
     return true;
   }
   if (base.includes("secret") || base.includes("credential")) {
@@ -31788,7 +32675,7 @@ function mapToolToAction(toolName, args, privacy = false) {
       return { sensitive: true };
     }
     return {
-      filename: path2.basename(raw.replace(/\\/g, "/")),
+      filename: path3.basename(raw.replace(/\\/g, "/")),
       sensitive: false
     };
   };
@@ -31882,16 +32769,537 @@ function validateRpcButtonUrl(rawUrl) {
   }
 }
 
+// src/logger.ts
+var DAEMON_LOG_MAX_BYTES = 524288;
+var LOG_FILE_MODE = 384;
+var BUFFER_FLUSH_DELAY_MS = 120;
+var BUFFER_FLUSH_BYTES = 4096;
+var activeLoggerRefs = /* @__PURE__ */ new Set();
+var exitHookRegistered = false;
+function registerExitFlush(logger) {
+  for (const ref of activeLoggerRefs) {
+    if (!ref.deref()) {
+      activeLoggerRefs.delete(ref);
+    }
+  }
+  activeLoggerRefs.add(new WeakRef(logger));
+  if (exitHookRegistered) {
+    return;
+  }
+  exitHookRegistered = true;
+  process.once("exit", () => {
+    for (const ref of activeLoggerRefs) {
+      ref.deref()?.flush();
+    }
+    activeLoggerRefs.clear();
+  });
+}
+function isEnoent3(err) {
+  return err?.code === "ENOENT";
+}
+function bestEffortChmod(targetPath, mode) {
+  try {
+    fs4.chmodSync(targetPath, mode);
+  } catch {
+  }
+}
+function resolveDefaultLogFilePath(options) {
+  const env = options?.env ?? process.env;
+  const raw = env.AGY_DISCORD_LOG_FILE?.trim();
+  if (raw && raw.length > 0) {
+    return path4.resolve(raw);
+  }
+  return path4.join(resolvePluginDataDir(options), "daemon.log");
+}
+var DaemonLogger = class {
+  logFile;
+  maxBytes;
+  homeDir;
+  silent;
+  pendingLines = [];
+  pendingBytes = 0;
+  flushTimer = null;
+  flushingPromise = null;
+  logBytes = 0;
+  bytesInitialized = false;
+  lastLogAt = 0;
+  constructor(options = {}) {
+    this.logFile = options.logFile ? path4.resolve(options.logFile) : resolveDefaultLogFilePath();
+    this.silent = Boolean(options.silent);
+    this.maxBytes = typeof options.maxBytes === "number" && Number.isFinite(options.maxBytes) && options.maxBytes > 0 ? Math.trunc(options.maxBytes) : DAEMON_LOG_MAX_BYTES;
+    this.homeDir = options.homeDir ?? os4.homedir();
+    registerExitFlush(this);
+  }
+  setSilent(silent) {
+    this.silent = Boolean(silent);
+  }
+  isSilent() {
+    return this.silent;
+  }
+  info(msg, opts) {
+    this.log("INFO", msg, opts);
+  }
+  warn(msg, opts) {
+    this.log("WARN", msg, opts);
+  }
+  error(msg, opts) {
+    this.log("ERROR", msg, opts);
+  }
+  log(level, msg, opts) {
+    if (this.silent) {
+      return;
+    }
+    const sanitized = sanitizeLogLine(String(msg ?? ""), this.homeDir);
+    const line = `[${(/* @__PURE__ */ new Date()).toISOString()}] [${level}] ${sanitized}
+`;
+    const lineBytes = Buffer.byteLength(line, "utf8");
+    const isColdFirstLine = this.lastLogAt === 0;
+    const shouldSync = opts?.sync === true || level === "ERROR" || level === "WARN" || sanitized.includes("[boot]") || isColdFirstLine;
+    this.lastLogAt = Date.now();
+    try {
+      this.ensureLogBytesInitialized();
+      if (this.logBytes + this.pendingBytes + lineBytes > this.maxBytes) {
+        if (this.pendingLines.length > 0) {
+          this.flush();
+        }
+        if (this.logBytes > 0 && this.logBytes + lineBytes > this.maxBytes) {
+          this.ensureSafeTargetSync();
+          this.rotateLogFile();
+        }
+      }
+    } catch {
+    }
+    this.pendingLines.push(line);
+    this.pendingBytes += lineBytes;
+    if (shouldSync) {
+      this.flush();
+      return;
+    }
+    if (this.pendingBytes >= BUFFER_FLUSH_BYTES) {
+      this.clearFlushTimer();
+      void this.flushAsync();
+      return;
+    }
+    if (!this.flushTimer) {
+      this.flushTimer = setTimeout(() => {
+        this.flushTimer = null;
+        void this.flushAsync();
+      }, BUFFER_FLUSH_DELAY_MS);
+      this.flushTimer.unref();
+    }
+  }
+  flush() {
+    this.clearFlushTimer();
+    if (this.pendingLines.length === 0) {
+      return;
+    }
+    const lines = this.pendingLines.splice(0, this.pendingLines.length);
+    this.pendingBytes = 0;
+    const payload = lines.join("");
+    const payloadBytes = Buffer.byteLength(payload, "utf8");
+    try {
+      const isNewFile = this.prepareAppendSync(payloadBytes);
+      fs4.appendFileSync(this.logFile, payload, { encoding: "utf8", mode: LOG_FILE_MODE });
+      if (isNewFile) {
+        bestEffortChmod(this.logFile, LOG_FILE_MODE);
+      }
+      this.logBytes += payloadBytes;
+    } catch {
+    }
+  }
+  async flushAsync() {
+    this.clearFlushTimer();
+    if (this.flushingPromise) {
+      await this.flushingPromise;
+      if (this.pendingLines.length === 0) {
+        return;
+      }
+    }
+    const run = async () => {
+      while (this.pendingLines.length > 0) {
+        const lines = this.pendingLines.splice(0, this.pendingLines.length);
+        this.pendingBytes = 0;
+        const payload = lines.join("");
+        const payloadBytes = Buffer.byteLength(payload, "utf8");
+        try {
+          const isNewFile = this.prepareAppendSync(payloadBytes);
+          await fs4.promises.appendFile(this.logFile, payload, {
+            encoding: "utf8",
+            mode: LOG_FILE_MODE
+          });
+          if (isNewFile) {
+            try {
+              await fs4.promises.chmod(this.logFile, LOG_FILE_MODE);
+            } catch {
+            }
+          }
+          this.logBytes += payloadBytes;
+        } catch {
+        }
+      }
+    };
+    this.flushingPromise = run().finally(() => {
+      this.flushingPromise = null;
+    });
+    await this.flushingPromise;
+  }
+  prepareAppendSync(payloadBytes) {
+    this.ensureSafeTargetSync();
+    this.ensureLogBytesInitialized();
+    if (this.logBytes > 0 && this.logBytes + payloadBytes > this.maxBytes) {
+      this.rotateLogFile();
+    }
+    return this.logBytes === 0;
+  }
+  clearFlushTimer() {
+    if (this.flushTimer) {
+      clearTimeout(this.flushTimer);
+      this.flushTimer = null;
+    }
+  }
+  ensureSafeTargetSync() {
+    const dir = path4.dirname(this.logFile);
+    assertNoSymlinkInChainSync(dir, { expectDir: true });
+    fs4.mkdirSync(dir, { recursive: true });
+    assertNoSymlinkInChainSync(dir, { expectDir: true });
+    assertNoSymlinkInChainSync(this.logFile, { expectDir: false });
+  }
+  ensureLogBytesInitialized() {
+    if (this.bytesInitialized) {
+      return;
+    }
+    try {
+      const stats = fs4.lstatSync(this.logFile);
+      if (!stats.isSymbolicLink() && stats.isFile()) {
+        this.logBytes = stats.size;
+      }
+    } catch (err) {
+      if (!isEnoent3(err)) {
+        return;
+      }
+      this.logBytes = 0;
+    }
+    this.bytesInitialized = true;
+  }
+  rotateLogFile() {
+    const backupFile = `${this.logFile}.1`;
+    let currentStats;
+    try {
+      currentStats = fs4.lstatSync(this.logFile);
+    } catch (err) {
+      if (isEnoent3(err)) {
+        this.logBytes = 0;
+        return;
+      }
+      throw err;
+    }
+    if (currentStats.isSymbolicLink() || !currentStats.isFile()) {
+      throw new Error(`Refusing rotation for non-regular/symlink logFile: ${this.logFile}`);
+    }
+    try {
+      const backupStats = fs4.lstatSync(backupFile);
+      if (backupStats.isSymbolicLink() || !backupStats.isFile()) {
+        throw new Error(`Refusing rotation onto non-regular/symlink backup: ${backupFile}`);
+      }
+    } catch (err) {
+      if (!isEnoent3(err)) {
+        throw err;
+      }
+    }
+    assertNoSymlinkInChainSync(this.logFile, { expectDir: false });
+    assertNoSymlinkInChainSync(backupFile, { expectDir: false });
+    let rotatedViaCopy = false;
+    try {
+      fs4.renameSync(this.logFile, backupFile);
+    } catch {
+      try {
+        assertNoSymlinkInChainSync(backupFile, { expectDir: false });
+        try {
+          fs4.unlinkSync(backupFile);
+        } catch (unlinkErr) {
+          if (!isEnoent3(unlinkErr)) {
+            throw unlinkErr;
+          }
+        }
+        fs4.renameSync(this.logFile, backupFile);
+      } catch {
+        assertNoSymlinkInChainSync(backupFile, { expectDir: false });
+        fs4.copyFileSync(this.logFile, backupFile);
+        bestEffortChmod(backupFile, LOG_FILE_MODE);
+        fs4.writeFileSync(this.logFile, "", { mode: LOG_FILE_MODE });
+        bestEffortChmod(this.logFile, LOG_FILE_MODE);
+        rotatedViaCopy = true;
+      }
+    }
+    bestEffortChmod(backupFile, LOG_FILE_MODE);
+    if (!rotatedViaCopy) {
+      fs4.writeFileSync(this.logFile, "", { mode: LOG_FILE_MODE });
+      bestEffortChmod(this.logFile, LOG_FILE_MODE);
+    }
+    this.logBytes = 0;
+  }
+};
+
+// src/pid-lock.ts
+import crypto3 from "node:crypto";
+import fs5 from "node:fs";
+import path5 from "node:path";
+var DEFAULT_LOCK_FILE_MODE = 384;
+var DEFAULT_RECHECK_DELAY_MS = 80;
+var MAX_RECHECK_DELAY_MS = 5e3;
+var SECURITY_FS_ERROR_RE = /symbolic link|non-regular|hardlink|expected directory|outside stopRoot/i;
+var DAEMON_SHUTDOWN_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"];
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+function boundDelayMs(ms) {
+  if (typeof ms !== "number" || !Number.isFinite(ms)) {
+    return DEFAULT_RECHECK_DELAY_MS;
+  }
+  return Math.max(0, Math.min(MAX_RECHECK_DELAY_MS, Math.trunc(ms)));
+}
+function isSecurityFsError(err) {
+  return err instanceof Error && SECURITY_FS_ERROR_RE.test(err.message);
+}
+function readExistingLockPayload(pidFile) {
+  let raw;
+  try {
+    raw = fs5.readFileSync(pidFile, "utf8");
+  } catch {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") {
+      return null;
+    }
+    if (typeof parsed.pid !== "number" || !Number.isInteger(parsed.pid) || parsed.pid <= 0) {
+      return null;
+    }
+    return {
+      pid: parsed.pid,
+      token: typeof parsed.token === "string" ? parsed.token : "",
+      startedAt: typeof parsed.startedAt === "number" ? parsed.startedAt : 0
+    };
+  } catch {
+    return null;
+  }
+}
+async function safeProbeIpc(probeIpc) {
+  if (!probeIpc) {
+    return false;
+  }
+  try {
+    return Boolean(await probeIpc());
+  } catch {
+    return false;
+  }
+}
+function resolveDefaultPidFilePath(options) {
+  const env = options?.env ?? process.env;
+  const raw = env.AGY_DISCORD_PID_FILE?.trim();
+  if (raw && raw.length > 0) {
+    return path5.resolve(raw);
+  }
+  return path5.join(resolvePluginDataDir(options), "daemon.pid");
+}
+function isPidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) {
+    return false;
+  }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err?.code === "EPERM";
+  }
+}
+var PidLockManager = class {
+  pidFile;
+  ownerToken;
+  processNamePattern;
+  constructor(options) {
+    this.pidFile = path5.resolve(options.pidFile);
+    this.ownerToken = options.ownerToken ?? crypto3.randomBytes(16).toString("hex");
+    this.processNamePattern = options.processNamePattern;
+  }
+  /**
+   * Claims ownership of `pidFile`, probing IPC to protect live sibling daemons during cold-start
+   * races, failing closed on symlinked paths, and avoiding blind kills on unresponsive PIDs.
+   */
+  async claimOwnership(options) {
+    try {
+      assertNoSymlinkInChainSync(this.pidFile, { expectDir: false });
+    } catch {
+      return { acquired: false, reason: "security_error" };
+    }
+    const existing = readExistingLockPayload(this.pidFile);
+    if (existing && existing.pid !== process.pid && isPidAlive(existing.pid) && !options?.forceOverwriteStale) {
+      if (await safeProbeIpc(options?.probeIpc)) {
+        return {
+          acquired: false,
+          existingPid: existing.pid,
+          reason: "already_running"
+        };
+      }
+      if (options?.probeIpc) {
+        const delayMs = boundDelayMs(options.recheckDelayMs);
+        if (delayMs > 0) {
+          await sleep(delayMs);
+        }
+        if (await safeProbeIpc(options.probeIpc)) {
+          return {
+            acquired: false,
+            existingPid: existing.pid,
+            reason: "already_running"
+          };
+        }
+      }
+      return {
+        acquired: false,
+        existingPid: existing.pid,
+        reason: "unresponsive_pid"
+      };
+    }
+    const payload = {
+      pid: process.pid,
+      token: this.ownerToken,
+      startedAt: Date.now()
+    };
+    try {
+      writeFileAtomicSync(this.pidFile, `${JSON.stringify(payload)}
+`, {
+        mode: DEFAULT_LOCK_FILE_MODE
+      });
+    } catch (err) {
+      if (isSecurityFsError(err)) {
+        return { acquired: false, reason: "security_error" };
+      }
+      throw err;
+    }
+    return { acquired: true, reason: "acquired" };
+  }
+  /**
+   * Releases `pidFile` only if it is a regular non-symlink file owned by `this.ownerToken`.
+   */
+  releaseOwnership() {
+    let stats;
+    try {
+      stats = fs5.lstatSync(this.pidFile);
+    } catch {
+      return;
+    }
+    if (stats.isSymbolicLink() || !stats.isFile()) {
+      return;
+    }
+    let raw;
+    try {
+      raw = fs5.readFileSync(this.pidFile, "utf8");
+    } catch {
+      return;
+    }
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object" && parsed.token === this.ownerToken) {
+        fs5.unlinkSync(this.pidFile);
+      }
+    } catch {
+    }
+  }
+};
+function registerDaemonShutdownSignals(onShutdown, proc = process) {
+  let invoked = false;
+  const handler = () => {
+    if (invoked) {
+      return;
+    }
+    invoked = true;
+    try {
+      void Promise.resolve(onShutdown()).catch(() => {
+      });
+    } catch {
+    }
+  };
+  const registered = [];
+  for (const signal of DAEMON_SHUTDOWN_SIGNALS) {
+    try {
+      proc.on(signal, handler);
+      registered.push(signal);
+    } catch {
+    }
+  }
+  let disposed = false;
+  return () => {
+    if (disposed) {
+      return;
+    }
+    disposed = true;
+    for (const signal of registered) {
+      try {
+        proc.removeListener(signal, handler);
+      } catch {
+      }
+    }
+  };
+}
+
+// src/state.ts
+import path8 from "node:path";
+
+// src/types.ts
+function decodeInitialPayload(raw) {
+  if (!raw || typeof raw !== "string") {
+    return null;
+  }
+  try {
+    const decoded = Buffer.from(raw, "base64").toString("utf-8");
+    const parsed = JSON.parse(decoded);
+    if (parsed && typeof parsed === "object" && typeof parsed.event === "string") {
+      return parsed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 // src/git.ts
 import { execFile } from "node:child_process";
-import path3 from "node:path";
+import path6 from "node:path";
+var HARDENED_GIT_FLAGS = [
+  "-c",
+  "protocol.ext.allow=never",
+  "-c",
+  "submodule.recurse=false",
+  "-c",
+  "core.fsmonitor=false"
+];
 var DEFAULT_GIT_TIMEOUT_MS = 2e3;
+function isGitTimeoutError(error) {
+  if (!error || typeof error !== "object") {
+    return false;
+  }
+  const candidate = error;
+  return candidate.killed === true || candidate.code === "ETIMEDOUT";
+}
+function hasHardenedPrefix(args) {
+  if (args.length < HARDENED_GIT_FLAGS.length) {
+    return false;
+  }
+  for (let i = 0; i < HARDENED_GIT_FLAGS.length; i += 1) {
+    if (args[i] !== HARDENED_GIT_FLAGS[i]) {
+      return false;
+    }
+  }
+  return true;
+}
 function execGit(args, cwd, timeoutMs = DEFAULT_GIT_TIMEOUT_MS) {
+  const fullArgs = hasHardenedPrefix(args) ? args : [...HARDENED_GIT_FLAGS, ...args];
   return new Promise((resolve) => {
     try {
       execFile(
         "git",
-        args,
+        fullArgs,
         {
           cwd,
           timeout: timeoutMs,
@@ -31900,16 +33308,23 @@ function execGit(args, cwd, timeoutMs = DEFAULT_GIT_TIMEOUT_MS) {
           maxBuffer: 1024 * 64
         },
         (error, stdout) => {
-          if (error || !stdout) {
-            resolve(void 0);
+          if (error) {
+            resolve({ timedOut: isGitTimeoutError(error) });
+            return;
+          }
+          if (!stdout) {
+            resolve({ timedOut: false });
             return;
           }
           const trimmed = stdout.trim();
-          resolve(trimmed.length > 0 ? trimmed : void 0);
+          resolve({
+            value: trimmed.length > 0 ? trimmed : void 0,
+            timedOut: false
+          });
         }
       );
     } catch {
-      resolve(void 0);
+      resolve({ timedOut: false });
     }
   });
 }
@@ -31925,17 +33340,34 @@ function extractRepoNameFromUrl(urlStr) {
   }
   return void 0;
 }
-async function getGitInfo(dirPath) {
-  if (!dirPath || typeof dirPath !== "string") {
-    return {};
+function normalizeGitValue(value) {
+  if (typeof value !== "string") {
+    return void 0;
   }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : void 0;
+}
+async function getGitInfoWithMeta(dirPath, options) {
+  if (!dirPath || typeof dirPath !== "string") {
+    return { info: {}, timedOut: false };
+  }
+  const timeoutMs = typeof options?.timeoutMs === "number" && Number.isFinite(options.timeoutMs) && options.timeoutMs > 0 ? options.timeoutMs : DEFAULT_GIT_TIMEOUT_MS;
+  const runGit = options?.execGitFn ?? execGit;
+  const invoke = (subArgs) => runGit([...HARDENED_GIT_FLAGS, ...subArgs], dirPath, timeoutMs);
   try {
-    const [branchRaw, remoteRaw, topLevelRaw, upstreamRaw] = await Promise.all([
-      execGit(["rev-parse", "--abbrev-ref", "HEAD"], dirPath),
-      execGit(["config", "--get", "remote.origin.url"], dirPath),
-      execGit(["rev-parse", "--show-toplevel"], dirPath),
-      execGit(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], dirPath)
+    const [branchRes, remoteRes, topLevelRes, upstreamRes] = await Promise.all([
+      invoke(["rev-parse", "--abbrev-ref", "HEAD"]),
+      invoke(["config", "--get", "remote.origin.url"]),
+      invoke(["rev-parse", "--show-toplevel"]),
+      invoke(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"])
     ]);
+    const timedOut = Boolean(
+      branchRes.timedOut || remoteRes.timedOut || topLevelRes.timedOut || upstreamRes.timedOut
+    );
+    const branchRaw = normalizeGitValue(branchRes.value);
+    const remoteRaw = normalizeGitValue(remoteRes.value);
+    const topLevelRaw = normalizeGitValue(topLevelRes.value);
+    const upstreamRaw = normalizeGitValue(upstreamRes.value);
     const info = {};
     if (branchRaw && branchRaw !== "HEAD") {
       info.branch = branchRaw;
@@ -31957,14 +33389,14 @@ async function getGitInfo(dirPath) {
     }
     if (!info.repoName && topLevelRaw) {
       const normalized = topLevelRaw.replace(/\\/g, "/");
-      const base = path3.basename(normalized);
+      const base = path6.basename(normalized);
       if (base) {
         info.repoName = base;
       }
     }
-    return info;
-  } catch {
-    return {};
+    return { info, timedOut };
+  } catch (error) {
+    return { info: {}, timedOut: isGitTimeoutError(error) };
   }
 }
 var BRANCH_PATH_PREFIXES = [
@@ -32000,8 +33432,8 @@ function buildBranchUrl(remoteUrl, branch, hasUpstream) {
 }
 
 // src/techstack.ts
-import fs2 from "node:fs";
-import path4 from "node:path";
+import fs6 from "node:fs";
+import path7 from "node:path";
 var TECH_STACK_DEFINITIONS = [
   { assetKey: "typescript", label: "TypeScript", extensions: [".ts", ".tsx", ".mts", ".cts"] },
   { assetKey: "javascript", label: "JavaScript", extensions: [".js", ".jsx", ".mjs", ".cjs"] },
@@ -32101,7 +33533,7 @@ function detectTechStackFromFilePath(filePath) {
   if (!trimmed || isSensitiveFilename(trimmed)) {
     return void 0;
   }
-  const base = path4.posix.basename(trimmed.replace(/\\/g, "/")).toLowerCase();
+  const base = path7.posix.basename(trimmed.replace(/\\/g, "/")).toLowerCase();
   if (!base) {
     return void 0;
   }
@@ -32114,7 +33546,7 @@ function detectTechStackFromFilePath(filePath) {
       return rule.info;
     }
   }
-  const ext = path4.posix.extname(base);
+  const ext = path7.posix.extname(base);
   if (!ext) {
     return void 0;
   }
@@ -32130,7 +33562,7 @@ function detectWorkspaceTechStack(cwd) {
   }
   try {
     for (const [manifest, assetKey] of WORKSPACE_MANIFESTS) {
-      if (fs2.existsSync(path4.join(trimmed, manifest))) {
+      if (fs6.existsSync(path7.join(trimmed, manifest))) {
         return STACK_BY_KEY.get(assetKey);
       }
     }
@@ -32153,7 +33585,7 @@ function shouldUseTechStackIcons(config, profile) {
 // src/state.ts
 var DEFAULT_WORKSPACE_KEY = "__default__";
 function normalizeWorkspaceKey(cwd) {
-  const resolved = path5.resolve(cwd);
+  const resolved = path8.resolve(cwd);
   return process.platform === "win32" ? resolved.toLowerCase() : resolved;
 }
 var STATUS_PRIORITY = {
@@ -32172,21 +33604,55 @@ var PresenceStateMachine = class {
   techStackCacheTtlMs;
   subagentTtlMs;
   now;
+  gitProbe;
+  onGitCircuitOpen;
   onTurnCompleted;
   sessions = /* @__PURE__ */ new Map();
   workspaces = /* @__PURE__ */ new Map();
   largeImageKey = "antigravity";
   largeImageText = "Antigravity";
   constructor(config = DEFAULT_CONFIG, options = {}) {
-    this.baseConfig = options.globalConfig ? { ...DEFAULT_CONFIG, clientId: config.clientId, ...options.globalConfig } : config;
+    this.baseConfig = options.globalConfig ? { ...DEFAULT_CONFIG, clientId: config.clientId, ...options.globalConfig } : { ...config };
     this.envOverrides = options.env ? toPluginOverrides(parseConfigOverridesFromEnv(options.env)) : {};
-    this.config = options.globalConfig || options.env ? { ...this.baseConfig, ...this.envOverrides } : config;
+    this.config = { ...this.baseConfig, ...this.envOverrides };
     this.enableWorkspaceConfig = options.enableWorkspaceConfig ?? true;
     this.configCacheTtlMs = options.configCacheTtlMs ?? 5e3;
     this.techStackCacheTtlMs = options.techStackCacheTtlMs ?? 3e4;
     this.subagentTtlMs = options.subagentTtlMs ?? DEFAULT_SUBAGENT_TTL_MS;
     this.now = options.now ?? (() => Date.now());
+    this.gitProbe = options.gitProbe ?? getGitInfoWithMeta;
+    this.onGitCircuitOpen = options.onGitCircuitOpen;
     this.onTurnCompleted = options.onTurnCompleted;
+  }
+  /**
+   * Hot-reloads global plugin configuration in-place while preserving startup `clientId`,
+   * object reference stability on `this.config`, and precedence for env and workspace overrides.
+   */
+  updateGlobalConfig(newGlobalConfig) {
+    const nextOverrides = toPluginOverrides(newGlobalConfig);
+    if (nextOverrides.privacyProfile !== void 0) {
+      nextOverrides.privacyMode = nextOverrides.privacyProfile === "stealth";
+    } else if (nextOverrides.privacyMode !== void 0) {
+      nextOverrides.privacyProfile = nextOverrides.privacyMode ? "stealth" : "balanced";
+    }
+    const startupClientId = this.baseConfig.clientId;
+    this.baseConfig = {
+      ...DEFAULT_CONFIG,
+      ...nextOverrides,
+      clientId: startupClientId
+    };
+    const nextConfig = {
+      ...this.baseConfig,
+      ...this.envOverrides
+    };
+    for (const key of Object.keys(this.config)) {
+      if (!(key in nextConfig)) {
+        delete this.config[key];
+      }
+    }
+    Object.assign(this.config, nextConfig);
+    this.pruneStaleSubagents(this.now());
+    return this.buildActivity();
   }
   getWorkspaceStatus(workspaceKey) {
     let bestStatus = "STOPPED" /* STOPPED */;
@@ -32312,7 +33778,7 @@ var PresenceStateMachine = class {
           webhookUrl: effectiveConfig.webhookUrl
         };
         if (privacyProfile !== "stealth") {
-          summary.repoName = ws.gitInfo?.repoName || (ws.cwd ? path5.basename(ws.cwd) : void 0);
+          summary.repoName = ws.gitInfo?.repoName || (ws.cwd ? path8.basename(ws.cwd) : void 0);
           summary.branch = ws.gitInfo?.branch;
           summary.repoUrl = this.resolveRepoButtonUrl(ws, effectiveConfig)?.url;
         }
@@ -32377,7 +33843,7 @@ var PresenceStateMachine = class {
     let resolvedCwd;
     let targetWorkspaceKey;
     if (trimmedCwd) {
-      resolvedCwd = path5.resolve(trimmedCwd);
+      resolvedCwd = path8.resolve(trimmedCwd);
       targetWorkspaceKey = normalizeWorkspaceKey(resolvedCwd);
     } else if (session) {
       targetWorkspaceKey = session.workspaceKey;
@@ -32389,6 +33855,7 @@ var PresenceStateMachine = class {
       workspace = {
         key: targetWorkspaceKey,
         cwd: resolvedCwd ?? process.cwd(),
+        gitBreaker: new CircuitBreaker({ now: this.now }),
         lastGitFetchTime: 0,
         lastConfigFetchTime: 0,
         lastTechStackFetchTime: 0,
@@ -32404,13 +33871,28 @@ var PresenceStateMachine = class {
       }
       workspace.updatedAt = now;
     }
-    if (!workspace.gitInfo || now - workspace.lastGitFetchTime > 5e3) {
+    if ((!workspace.gitInfo || now - workspace.lastGitFetchTime > 5e3) && workspace.gitBreaker.canAttempt()) {
+      const wasOpen = workspace.gitBreaker.getSnapshot().open;
       try {
-        workspace.gitInfo = await getGitInfo(workspace.cwd);
+        const result = await this.gitProbe(workspace.cwd);
+        if (result.timedOut) {
+          workspace.gitBreaker.recordFailure("git_timeout");
+        } else {
+          workspace.gitBreaker.recordSuccess();
+          workspace.gitInfo = result.info;
+        }
       } catch {
-        workspace.gitInfo = {};
+        if (!workspace.gitInfo) {
+          workspace.gitInfo = {};
+        }
       }
       workspace.lastGitFetchTime = now;
+      if (!wasOpen && workspace.gitBreaker.getSnapshot().open) {
+        try {
+          this.onGitCircuitOpen?.(workspace.key);
+        } catch {
+        }
+      }
     }
     session = this.sessions.get(convId);
     if (!trimmedCwd && session) {
@@ -32711,7 +34193,7 @@ var PresenceStateMachine = class {
    * Truncates output to Discord's 128 character limit.
    */
   formatState(workspace, status) {
-    const repoName = workspace.gitInfo?.repoName || (workspace.cwd ? path5.basename(workspace.cwd) : void 0);
+    const repoName = workspace.gitInfo?.repoName || (workspace.cwd ? path8.basename(workspace.cwd) : void 0);
     const branch = workspace.gitInfo?.branch;
     let rawState;
     if (status === "IDLE" /* IDLE */) {
@@ -32865,155 +34347,6 @@ var PresenceStateMachine = class {
   }
 };
 
-// src/ipc.ts
-import net from "node:net";
-import fs3 from "node:fs";
-function getIpcAddress() {
-  if (process.env.AGY_IPC_PATH) {
-    return process.env.AGY_IPC_PATH;
-  }
-  if (process.env.AGY_DISCORD_RPC_PIPE) {
-    return process.env.AGY_DISCORD_RPC_PIPE;
-  }
-  return process.platform === "win32" ? "\\\\.\\pipe\\agy-discord-rpc" : "/tmp/agy-discord-rpc.sock";
-}
-var IpcServer = class {
-  path;
-  onMessage;
-  server = null;
-  connections = /* @__PURE__ */ new Set();
-  _isListening = false;
-  constructor(socketPath) {
-    this.path = socketPath || getIpcAddress();
-  }
-  get isListening() {
-    return this._isListening;
-  }
-  /**
-   * Starts listening on the configured named pipe or Unix socket.
-   */
-  async start() {
-    if (this._isListening) return;
-    if (process.platform !== "win32" && fs3.existsSync(this.path)) {
-      const active = await probeSocketActive(this.path, 50);
-      if (active) {
-        const err = new Error(`EADDRINUSE: address already in use ${this.path}`);
-        err.code = "EADDRINUSE";
-        throw err;
-      }
-      try {
-        fs3.unlinkSync(this.path);
-      } catch {
-      }
-    }
-    return new Promise((resolve, reject) => {
-      const server = net.createServer((socket) => {
-        this.connections.add(socket);
-        let buffer = "";
-        socket.on("data", async (chunk) => {
-          buffer += chunk.toString("utf-8");
-          const lines = buffer.split("\n");
-          buffer = lines.pop() ?? "";
-          for (const line of lines) {
-            const trimmed = line.trim();
-            if (!trimmed) continue;
-            try {
-              const payload = JSON.parse(trimmed);
-              if (this.onMessage) {
-                await this.onMessage(payload);
-              }
-              socket.write(JSON.stringify({ ok: true }) + "\n");
-            } catch {
-              socket.write(JSON.stringify({ error: "invalid_json" }) + "\n");
-            }
-          }
-        });
-        socket.on("error", () => {
-          this.connections.delete(socket);
-        });
-        socket.on("close", () => {
-          this.connections.delete(socket);
-        });
-      });
-      server.once("error", (err) => {
-        this._isListening = false;
-        reject(err);
-      });
-      server.listen(this.path, () => {
-        this._isListening = true;
-        this.server = server;
-        resolve();
-      });
-    });
-  }
-  /**
-   * Closes all active connections and terminates the IPC server.
-   */
-  async stop() {
-    if (!this.server && !this._isListening) return;
-    for (const sock of this.connections) {
-      try {
-        sock.destroy();
-      } catch {
-      }
-    }
-    this.connections.clear();
-    return new Promise((resolve) => {
-      if (!this.server) {
-        this._isListening = false;
-        resolve();
-        return;
-      }
-      this.server.close(() => {
-        this._isListening = false;
-        this.server = null;
-        if (process.platform !== "win32" && fs3.existsSync(this.path)) {
-          try {
-            fs3.unlinkSync(this.path);
-          } catch {
-          }
-        }
-        resolve();
-      });
-    });
-  }
-};
-function probeSocketActive(socketPath, timeoutMs = 50) {
-  return new Promise((resolve) => {
-    let settled = false;
-    let client = null;
-    const finish = (result) => {
-      if (!settled) {
-        settled = true;
-        if (client) {
-          try {
-            client.setTimeout(0);
-          } catch {
-          }
-          client.removeAllListeners();
-          client.on("error", () => {
-          });
-          try {
-            client.destroy();
-          } catch {
-          }
-        }
-        resolve(result);
-      }
-    };
-    try {
-      client = net.createConnection(socketPath);
-      client.setTimeout(timeoutMs);
-      client.once("connect", () => finish(true));
-      client.once("timeout", () => finish(false));
-      client.once("error", () => finish(false));
-      client.once("close", () => finish(false));
-    } catch {
-      finish(false);
-    }
-  });
-}
-
 // src/webhook.ts
 var DEFAULT_WEBHOOK_TIMEOUT_MS = 2500;
 var EMBED_COLOR_GREEN = 2278750;
@@ -33128,20 +34461,40 @@ function buildWebhookPayload(summary) {
   }
   return { embeds: [embed] };
 }
-async function sendTaskCompletedWebhook(summary, options) {
+function isAbortOrTimeoutError(error) {
+  if (!error || typeof error !== "object") {
+    return false;
+  }
+  const name = error.name;
+  return name === "AbortError" || name === "TimeoutError";
+}
+function classifyHttpFailureReason(statusCode) {
+  if (statusCode >= 500) {
+    return "http_5xx";
+  }
+  if (statusCode >= 400) {
+    return "http_4xx";
+  }
+  return "http_error";
+}
+async function sendTaskCompletedWebhookDetailed(summary, options) {
   const validatedUrl = validateDiscordWebhookUrl(summary.webhookUrl);
   if (!validatedUrl) {
-    return false;
+    return { ok: false, reason: "invalid_url" };
   }
   const fetchFn = options?.fetchImpl ?? globalThis.fetch;
   if (typeof fetchFn !== "function") {
-    return false;
+    return { ok: false, reason: "fetch_unavailable" };
   }
   const rawTimeout = options?.timeoutMs;
   const timeoutMs = typeof rawTimeout === "number" && Number.isFinite(rawTimeout) && rawTimeout > 0 ? rawTimeout : DEFAULT_WEBHOOK_TIMEOUT_MS;
   const payload = buildWebhookPayload(summary);
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
   timer.unref?.();
   try {
     const response = await fetchFn(validatedUrl, {
@@ -33150,15 +34503,40 @@ async function sendTaskCompletedWebhook(summary, options) {
       body: JSON.stringify(payload),
       signal: controller.signal
     });
-    return Boolean(response && response.ok);
-  } catch {
-    return false;
+    if (!response) {
+      return { ok: false, reason: timedOut ? "timeout" : "network_error" };
+    }
+    if (response.ok) {
+      return { ok: true, statusCode: response.status };
+    }
+    return {
+      ok: false,
+      statusCode: response.status,
+      reason: classifyHttpFailureReason(response.status)
+    };
+  } catch (error) {
+    if (timedOut || controller.signal.aborted || isAbortOrTimeoutError(error)) {
+      return { ok: false, reason: "timeout" };
+    }
+    return { ok: false, reason: "network_error" };
   } finally {
     clearTimeout(timer);
   }
 }
 
 // src/daemon.ts
+var MAX_WEBHOOK_BREAKERS = 16;
+var DaemonAlreadyRunningError = class extends Error {
+  existingPid;
+  constructor(existingPid, message) {
+    super(
+      message ?? (existingPid !== void 0 ? `RPC daemon is already running (PID ${existingPid})` : "RPC daemon is already running")
+    );
+    this.name = "DaemonAlreadyRunningError";
+    this.existingPid = existingPid;
+    Object.setPrototypeOf(this, new.target.prototype);
+  }
+};
 var RpcDaemon = class {
   config;
   stateMachine;
@@ -33173,7 +34551,21 @@ var RpcDaemon = class {
   hasCustomClient;
   webhookFetch;
   webhookTimeoutMs;
+  logger;
+  hasConfiguredLogger;
+  pidLock;
+  globalConfigPath;
+  enableGlobalConfigWatch;
+  envOverrides;
+  webhookBreakers = /* @__PURE__ */ new Map();
   rpcClient;
+  globalConfigWatcher = null;
+  ownsPidLock = false;
+  isBooting = false;
+  liveIpcConversationsDuringBoot = null;
+  hookChain = Promise.resolve();
+  connectPromise = null;
+  presenceChain = Promise.resolve();
   _isConnected = false;
   isConnecting = false;
   isStopping = false;
@@ -33190,20 +34582,29 @@ var RpcDaemon = class {
     this.config = config;
     this.webhookFetch = options.webhookFetch;
     this.webhookTimeoutMs = options.webhookTimeoutMs;
+    this.envOverrides = options.env ? toPluginOverrides(parseConfigOverridesFromEnv(options.env)) : {};
+    this.hasConfiguredLogger = Boolean(options.logger || options.logFile);
+    this.globalConfigPath = options.globalConfigPath ?? getGlobalConfigPath();
+    this.enableGlobalConfigWatch = Boolean(options.enableGlobalConfigWatch);
+    const trimmedPidFile = options.pidFile?.trim();
+    this.pidLock = trimmedPidFile ? new PidLockManager({ pidFile: trimmedPidFile }) : null;
+    const initialLogEnabled = this.envOverrides.logEnabled ?? options.globalConfig?.logEnabled ?? config.logEnabled ?? DEFAULT_CONFIG.logEnabled ?? true;
+    this.logger = options.logger ? options.logger : options.logFile ? new DaemonLogger({ logFile: options.logFile, silent: !initialLogEnabled }) : new DaemonLogger({ silent: true });
     this.stateMachine = new PresenceStateMachine(this.config, {
       subagentTtlMs: options.subagentTtlMs,
       env: options.env,
       globalConfig: options.globalConfig,
       enableWorkspaceConfig: options.enableWorkspaceConfig,
+      onGitCircuitOpen: (workspaceKey) => {
+        this.logger.warn(
+          `Git probe circuit breaker opened for workspace ${workspaceKey}; cooling down`
+        );
+      },
       onTurnCompleted: (summary) => {
         if (this.isStopping || !summary.webhookUrl) {
           return;
         }
-        void sendTaskCompletedWebhook(summary, {
-          fetchImpl: this.webhookFetch,
-          timeoutMs: this.webhookTimeoutMs
-        }).catch(() => {
-        });
+        void this.dispatchWebhook(summary);
       }
     });
     this.ipcServer = new IpcServer(options.ipcPath);
@@ -33257,15 +34658,24 @@ var RpcDaemon = class {
     const client = this.rpcClient;
     const onConnect = () => {
       if (this.rpcClient !== client) return;
+      const wasDisconnected = !this._isConnected;
       this._isConnected = true;
       this.reconnectAttempt = 0;
       this.clearReconnectTimer();
+      if (wasDisconnected) {
+        this.logger.info("Connected to Discord RPC");
+      }
     };
-    const onDisconnect = () => {
+    const onDisconnect = (err) => {
       if (this.rpcClient !== client) return;
+      const wasConnected = this._isConnected;
       this._isConnected = false;
       this.lastSentSignature = void 0;
       if (!this.isStopping) {
+        if (wasConnected) {
+          const detail = err instanceof Error ? `: ${err.message}` : "";
+          this.logger.warn(`Disconnected from Discord RPC${detail}; scheduling reconnect`);
+        }
         this.scheduleReconnect();
       }
     };
@@ -33283,32 +34693,52 @@ var RpcDaemon = class {
   /**
    * Connects to local Discord RPC socket defensively.
    */
-  async connectDiscord() {
-    if (this._isConnected || this.isConnecting || this.isStopping) return;
+  connectDiscord() {
+    if (this._isConnected || this.isStopping) {
+      return Promise.resolve();
+    }
+    if (this.connectPromise) {
+      return this.connectPromise;
+    }
     this.isConnecting = true;
     this.clearReconnectTimer();
-    try {
-      if (!this.hasCustomClient && this.reconnectAttempt > 0) {
-        this.detachRpcClientEvents(this.rpcClient);
-        try {
-          if (this.rpcClient?.destroy) {
-            await this.rpcClient.destroy();
+    this.connectPromise = (async () => {
+      try {
+        const wasReconnect = this.reconnectAttempt > 0;
+        if (!this.hasCustomClient && this.reconnectAttempt > 0) {
+          this.detachRpcClientEvents(this.rpcClient);
+          try {
+            if (this.rpcClient?.destroy) {
+              await this.rpcClient.destroy();
+            }
+          } catch {
           }
-        } catch {
+          this.rpcClient = this.createNewClient();
+          this.setupRpcClientEvents();
         }
-        this.rpcClient = this.createNewClient();
-        this.setupRpcClientEvents();
+        await this.rpcClient.login();
+        if (this.isStopping) {
+          try {
+            await this.rpcClient.destroy?.();
+          } catch {
+          }
+          return;
+        }
+        this._isConnected = true;
+        this.reconnectAttempt = 0;
+        this.clearReconnectTimer();
+        this.logger.info(wasReconnect ? "Reconnected to Discord RPC" : "Connected to Discord RPC");
+      } catch (err) {
+        this._isConnected = false;
+        const errMsg = err instanceof Error ? err.message : String(err ?? "unknown error");
+        this.logger.warn(`Discord RPC login failed: ${errMsg}`);
+        this.scheduleReconnect();
+      } finally {
+        this.isConnecting = false;
+        this.connectPromise = null;
       }
-      await this.rpcClient.login();
-      this._isConnected = true;
-      this.reconnectAttempt = 0;
-      this.clearReconnectTimer();
-    } catch {
-      this._isConnected = false;
-      this.scheduleReconnect();
-    } finally {
-      this.isConnecting = false;
-    }
+    })();
+    return this.connectPromise;
   }
   scheduleReconnect() {
     if (this.isStopping || this._isConnected || this.reconnectTimer) return;
@@ -33341,38 +34771,261 @@ var RpcDaemon = class {
       await this.sendPresenceToDiscord(currentActivity);
     }
   }
+  getWebhookBreaker(urlHash) {
+    const existing = this.webhookBreakers.get(urlHash);
+    if (existing) {
+      this.webhookBreakers.delete(urlHash);
+      this.webhookBreakers.set(urlHash, existing);
+      return existing;
+    }
+    if (this.webhookBreakers.size >= MAX_WEBHOOK_BREAKERS) {
+      const oldestKey = this.webhookBreakers.keys().next().value;
+      if (oldestKey !== void 0) {
+        this.webhookBreakers.delete(oldestKey);
+      }
+    }
+    const breaker = new CircuitBreaker();
+    this.webhookBreakers.set(urlHash, breaker);
+    return breaker;
+  }
+  async dispatchWebhook(summary) {
+    const webhookUrl = summary.webhookUrl;
+    if (!webhookUrl || this.isStopping) {
+      return;
+    }
+    const urlHash = crypto4.createHash("sha256").update(webhookUrl, "utf8").digest("hex");
+    const shortHash = urlHash.slice(0, 12);
+    const breaker = this.getWebhookBreaker(urlHash);
+    if (!breaker.canAttempt()) {
+      this.logger.info(`Skipping webhook delivery (${shortHash}): circuit breaker open`);
+      return;
+    }
+    try {
+      const result = await sendTaskCompletedWebhookDetailed(summary, {
+        fetchImpl: this.webhookFetch,
+        timeoutMs: this.webhookTimeoutMs
+      });
+      if (result.ok) {
+        breaker.recordSuccess();
+        return;
+      }
+      const wasOpen = breaker.getSnapshot().open;
+      breaker.recordFailure(result.reason ?? "http_error");
+      const snapshot = breaker.getSnapshot();
+      const statusText = result.statusCode !== void 0 ? ` status=${result.statusCode}` : "";
+      const openText = !wasOpen && snapshot.open ? `; circuit opened for ${Math.ceil(snapshot.remainingMs / 1e3)}s` : "";
+      this.logger.warn(
+        `Webhook delivery failed (${shortHash}): reason=${result.reason ?? "unknown"}${statusText} failures=${snapshot.failCount}${openText}`
+      );
+    } catch {
+      breaker.recordFailure("network_error");
+      this.logger.warn(`Webhook delivery failed (${shortHash}): reason=network_error`);
+    }
+  }
+  isAddrInUseError(err) {
+    if (!err || typeof err !== "object") {
+      return false;
+    }
+    const code = err.code;
+    const message = err.message;
+    return code === "EADDRINUSE" || typeof message === "string" && message.includes("EADDRINUSE");
+  }
+  async forwardInitialPayloadAndYield(initialPayload, existingPid, reasonDetail) {
+    if (initialPayload) {
+      try {
+        await sendIpcMessage(initialPayload, 200, this.ipcServer.path);
+      } catch {
+      }
+    }
+    const pidLabel = existingPid !== void 0 ? `PID ${existingPid}` : "active IPC owner";
+    const suffix = reasonDetail ? ` (${reasonDetail})` : "";
+    this.logger.info(
+      `[boot] Another RPC daemon is already running (${pidLabel})${suffix}; yielding.`
+    );
+    await this.logger.flushAsync();
+    this.logger.flush();
+    throw new DaemonAlreadyRunningError(existingPid);
+  }
+  async claimLockAndBindIpc(initialPayload) {
+    this.ipcServer.onMessage = async (payload) => {
+      if (this.liveIpcConversationsDuringBoot) {
+        this.liveIpcConversationsDuringBoot.add(payload.conversationId || "default");
+      }
+      const task = this.handlePayload(payload);
+      if (!this.isBooting) {
+        await task;
+      }
+    };
+    if (!this.pidLock) {
+      await this.ipcServer.start();
+      return;
+    }
+    const claim = await this.pidLock.claimOwnership({
+      probeIpc: () => probeSocketActive(this.ipcServer.path, 50)
+    });
+    if (claim.reason === "security_error") {
+      this.logger.error("Refusing to start RPC daemon due to unsafe PID lock path");
+      this.logger.flush();
+      throw new Error(`Refusing unsafe PID lockfile path: ${this.pidLock.pidFile}`);
+    }
+    if (claim.reason === "already_running") {
+      await this.forwardInitialPayloadAndYield(initialPayload, claim.existingPid);
+    }
+    if (claim.reason === "unresponsive_pid") {
+      try {
+        await this.ipcServer.start();
+      } catch (err) {
+        if (this.isAddrInUseError(err)) {
+          await this.forwardInitialPayloadAndYield(
+            initialPayload,
+            claim.existingPid,
+            "IPC arbitration"
+          );
+        }
+        throw err;
+      }
+      this.logger.warn(
+        `Reclaiming stale PID lock from unresponsive PID ${claim.existingPid ?? "unknown"} after binding IPC`
+      );
+      const forced = await this.pidLock.claimOwnership({ forceOverwriteStale: true });
+      if (!forced.acquired) {
+        await this.ipcServer.stop();
+        this.logger.error("Refusing to start RPC daemon due to unsafe PID lock path");
+        this.logger.flush();
+        throw new Error(`Refusing unsafe PID lockfile path: ${this.pidLock.pidFile}`);
+      }
+      this.ownsPidLock = true;
+      return;
+    }
+    this.ownsPidLock = true;
+    try {
+      await this.ipcServer.start();
+    } catch (err) {
+      this.pidLock.releaseOwnership();
+      this.ownsPidLock = false;
+      if (this.isAddrInUseError(err)) {
+        await this.forwardInitialPayloadAndYield(
+          initialPayload,
+          void 0,
+          "concurrent bind race"
+        );
+      }
+      throw err;
+    }
+  }
+  startGlobalConfigWatcher() {
+    if (!this.enableGlobalConfigWatch || this.isStopping) {
+      return;
+    }
+    this.stopGlobalConfigWatcher();
+    this.globalConfigWatcher = new GlobalConfigWatcher({
+      globalConfigPath: this.globalConfigPath,
+      onChange: (newGlobal) => {
+        if (this.isStopping) {
+          return;
+        }
+        const effectiveLogEnabled = this.envOverrides.logEnabled ?? newGlobal.logEnabled ?? DEFAULT_CONFIG.logEnabled ?? true;
+        if (this.hasConfiguredLogger) {
+          this.logger.setSilent(!effectiveLogEnabled);
+        }
+        const refreshed = this.stateMachine.updateGlobalConfig(newGlobal);
+        if (this.stateMachine.getCurrentStatus() === "WAITING_REVIEW" /* WAITING_REVIEW */) {
+          this.resetIdleTimer();
+        }
+        this.logger.info("Reloaded global configuration");
+        this.schedulePresenceUpdate(refreshed);
+      },
+      onWarning: (message) => {
+        this.logger.warn(message);
+      }
+    });
+    this.globalConfigWatcher.start();
+  }
+  stopGlobalConfigWatcher() {
+    if (this.globalConfigWatcher) {
+      this.globalConfigWatcher.stop();
+      this.globalConfigWatcher = null;
+    }
+  }
+  enqueueHookTask(task) {
+    const run = this.hookChain.then(task, task);
+    this.hookChain = run.then(
+      () => void 0,
+      () => void 0
+    );
+    return run;
+  }
   /**
    * Starts the IPC server and connects to Discord RPC.
    */
   async start() {
     this.isStopping = false;
+    this.ownsPidLock = false;
+    this.isBooting = true;
     const rawInitialPayload = process.env.AGY_INITIAL_PAYLOAD;
     delete process.env.AGY_INITIAL_PAYLOAD;
     const initialPayload = decodeInitialPayload(rawInitialPayload);
     try {
-      await this.stateMachine.handleHook({ event: "Init", isSubagent: true, conversationId: "__init__" });
-    } catch {
-    }
-    if (initialPayload) {
-      await this.applyHookToState(initialPayload);
-    } else {
-      this.resetWatchdogTimer(this.stateMachine.getCurrentStatus());
-    }
-    this.ipcServer.onMessage = async (payload) => {
-      await this.handlePayload(payload);
-    };
-    await this.ipcServer.start();
-    await this.connectDiscord();
-    if (this._isConnected && this.stateMachine.getCurrentStatus() !== "STOPPED" /* STOPPED */ && !this.lastSentSignature) {
-      this.lastUpdateTime = Date.now();
-      await this.reSyncPresence();
+      await this.claimLockAndBindIpc(initialPayload);
+      if (this.isStopping) {
+        await this.ipcServer.stop();
+        if (this.ownsPidLock) {
+          this.pidLock?.releaseOwnership();
+          this.ownsPidLock = false;
+        }
+        return;
+      }
+      this.logger.info("[boot] Starting RPC daemon");
+      this.liveIpcConversationsDuringBoot = /* @__PURE__ */ new Set();
+      try {
+        try {
+          await this.enqueueHookTask(
+            () => this.stateMachine.handleHook({ event: "Init", isSubagent: true, conversationId: "__init__" })
+          );
+        } catch {
+        }
+        if (this.isStopping) {
+          return;
+        }
+        if (initialPayload) {
+          const convKey = initialPayload.conversationId || "default";
+          if (!this.liveIpcConversationsDuringBoot.has(convKey)) {
+            await this.applyHookToState(initialPayload);
+          }
+        } else if (this.liveIpcConversationsDuringBoot.size === 0) {
+          this.resetWatchdogTimer(this.stateMachine.getCurrentStatus());
+        }
+      } finally {
+        this.liveIpcConversationsDuringBoot = null;
+      }
+      if (this.isStopping) {
+        return;
+      }
+      await this.connectDiscord();
+      await this.hookChain;
+      await this.presenceChain;
+      if (!this.isStopping && this._isConnected && this.stateMachine.getCurrentStatus() !== "STOPPED" /* STOPPED */) {
+        const currentActivity = this.stateMachine.getCurrentActivity();
+        if (this.computeSignature(currentActivity) !== this.lastSentSignature) {
+          this.lastUpdateTime = Date.now();
+          await this.sendPresenceToDiscord(currentActivity);
+        }
+      }
+      this.startGlobalConfigWatcher();
+    } finally {
+      this.isBooting = false;
     }
   }
   /**
    * Gracefully stops the daemon, clears Discord Rich Presence, and shuts down IPC.
    */
   async stop() {
+    const alreadyStopping = this.isStopping;
     this.isStopping = true;
+    if (!alreadyStopping) {
+      this.logger.info("Stopping RPC daemon");
+    }
+    this.stopGlobalConfigWatcher();
     this.clearWatchdogTimer();
     this.clearReconnectTimer();
     this.clearIdleTimer();
@@ -33394,6 +35047,14 @@ var RpcDaemon = class {
     this._isConnected = false;
     this.lastSentSignature = void 0;
     await this.ipcServer.stop();
+    if (this.ownsPidLock) {
+      this.pidLock?.releaseOwnership();
+      this.ownsPidLock = false;
+    }
+    if (this.hasConfiguredLogger) {
+      await this.logger.flushAsync();
+      this.logger.flush();
+    }
   }
   syncLifecycleTimers(status) {
     if (status === "WAITING_REVIEW" /* WAITING_REVIEW */) {
@@ -33406,15 +35067,17 @@ var RpcDaemon = class {
   /**
    * Applies an incoming Antigravity lifecycle hook event to internal state and watchdog timers.
    */
-  async applyHookToState(payload) {
-    if (payload.event === "PreInvocation" || payload.event === "PreToolUse") {
-      this.clearIdleTimer();
-    }
-    const activity = await this.stateMachine.handleHook(payload);
-    const currentStatus = this.stateMachine.getCurrentStatus();
-    this.syncLifecycleTimers(currentStatus);
-    this.resetSubagentReaperTimer();
-    return activity;
+  applyHookToState(payload) {
+    return this.enqueueHookTask(async () => {
+      if (payload.event === "PreInvocation" || payload.event === "PreToolUse") {
+        this.clearIdleTimer();
+      }
+      const activity = await this.stateMachine.handleHook(payload);
+      const currentStatus = this.stateMachine.getCurrentStatus();
+      this.syncLifecycleTimers(currentStatus);
+      this.resetSubagentReaperTimer();
+      return activity;
+    });
   }
   /**
    * Processes an incoming Antigravity lifecycle hook event.
@@ -33469,10 +35132,24 @@ var RpcDaemon = class {
   /**
    * Sends the formatted presence payload to Discord RPC client.
    */
-  async sendPresenceToDiscord(activity) {
+  sendPresenceToDiscord(activity) {
+    const run = this.presenceChain.then(
+      () => this.sendPresenceToDiscordNow(activity),
+      () => this.sendPresenceToDiscordNow(activity)
+    );
+    this.presenceChain = run.then(
+      () => void 0,
+      () => void 0
+    );
+    return run;
+  }
+  async sendPresenceToDiscordNow(activity) {
+    if (this.isStopping) {
+      return;
+    }
     if (!this._isConnected) {
       await this.connectDiscord();
-      if (!this._isConnected) return;
+      if (this.isStopping || !this._isConnected) return;
     }
     const signature = this.computeSignature(activity);
     if (this._isConnected && signature === this.lastSentSignature) {
@@ -33505,9 +35182,11 @@ var RpcDaemon = class {
       }
       this.lastUpdateTime = Date.now();
       this.lastSentSignature = signature;
-    } catch {
+    } catch (err) {
       this._isConnected = false;
       this.lastSentSignature = void 0;
+      const errMsg = err instanceof Error ? err.message : String(err ?? "unknown error");
+      this.logger.warn(`Failed to update Discord Rich Presence: ${errMsg}`);
       this.scheduleReconnect();
     }
   }
@@ -33518,6 +35197,7 @@ var RpcDaemon = class {
     this.watchdogTimer = setTimeout(async () => {
       this.watchdogTimer = null;
       if (this.isStopping) return;
+      this.logger.info("Inactivity watchdog triggered; shutting down daemon");
       try {
         await this.stop();
       } catch {
@@ -33597,29 +35277,44 @@ var isDirectRun = Boolean(
   process.argv[1] && (process.argv[1].endsWith("daemon.js") || process.argv[1].endsWith("daemon.ts")) && !process.argv[1].includes("test")
 );
 if (isDirectRun) {
-  const loaded = loadDaemonConfig();
+  const globalConfigPath = getGlobalConfigPath();
+  const loaded = loadDaemonConfig({ env: process.env, globalConfigPath });
+  const pidFile = resolveDefaultPidFilePath({ env: process.env });
+  const logFile = resolveDefaultLogFilePath({ env: process.env });
   const daemon = new RpcDaemon(loaded.config, {
     watchdogMs: loaded.watchdogMs,
     subagentTtlMs: loaded.subagentTtlMs,
     env: process.env,
     globalConfig: loaded.globalConfig,
+    pidFile,
+    logFile,
+    globalConfigPath,
+    enableGlobalConfigWatch: true,
     onWatchdogExit: () => process.exit(0)
   });
-  daemon.start().catch((err) => {
-    console.error("Failed to start RPC daemon:", err);
-    process.exit(1);
-  });
+  let disposeSignals = () => {
+  };
   let isShuttingDown = false;
   const shutdown = async () => {
     if (isShuttingDown) return;
     isShuttingDown = true;
+    disposeSignals();
     await daemon.stop();
     process.exit(0);
   };
-  process.on("SIGINT", shutdown);
-  process.on("SIGTERM", shutdown);
+  disposeSignals = registerDaemonShutdownSignals(shutdown);
+  daemon.start().catch((err) => {
+    disposeSignals();
+    if (err instanceof DaemonAlreadyRunningError) {
+      process.exit(0);
+      return;
+    }
+    console.error("Failed to start RPC daemon:", err);
+    process.exit(1);
+  });
 }
 export {
+  DaemonAlreadyRunningError,
   RpcDaemon
 };
 /*! Bundled license information:

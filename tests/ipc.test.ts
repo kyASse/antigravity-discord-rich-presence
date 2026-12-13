@@ -1,11 +1,45 @@
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
+import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { IpcServer, sendIpcMessage, getIpcAddress, probeSocketActive } from "../src/ipc";
-import { RpcDaemon } from "../src/daemon";
+import { DaemonAlreadyRunningError, RpcDaemon } from "../src/daemon";
+import { isPidAlive } from "../src/pid-lock";
 import { HookPayload, PresenceStatus, encodeInitialPayload, DEFAULT_CONFIG } from "../src/types";
+
+async function waitForCondition(predicate: () => boolean | Promise<boolean>, timeoutMs = 3000): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    while (!(await predicate())) {
+        if (Date.now() >= deadline) {
+            throw new Error(`Timed out after ${timeoutMs}ms waiting for condition`);
+        }
+        await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+}
+
+async function terminateChildAndWait(child: ChildProcess): Promise<void> {
+    if (child.exitCode !== null || child.signalCode !== null) {
+        return;
+    }
+    await new Promise<void>((resolve) => {
+        const timer = setTimeout(() => {
+            resolve();
+        }, 1500);
+        timer.unref();
+        child.once("exit", () => {
+            clearTimeout(timer);
+            resolve();
+        });
+        try {
+            child.kill();
+        } catch {
+            clearTimeout(timer);
+            resolve();
+        }
+    });
+}
 
 describe("Local IPC Channel", () => {
     let server: IpcServer;
@@ -386,7 +420,7 @@ describe("RPC Daemon Core", () => {
         assert.equal(exitCount, 0);
         assert.equal(daemon.stateMachine.getCurrentStatus(), PresenceStatus.WAITING_REVIEW);
 
-        await new Promise((r) => setTimeout(r, 90));
+        await waitForCondition(() => exitCount === 1, 1000);
         assert.equal(exitCount, 1);
         assert.equal(daemon.ipcServer.isListening, false);
     });
@@ -842,6 +876,471 @@ describe("RPC Daemon Core", () => {
             assert.equal(aborted, true);
         } finally {
             await daemon.stop();
+        }
+    });
+
+    it("yields on concurrent cold-start race with DaemonAlreadyRunningError, preserves running daemon, and forwards AGY_INITIAL_PAYLOAD", async () => {
+        const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "agy-daemon-race-"));
+        const testPipe = process.platform === "win32"
+            ? `\\\\.\\pipe\\agy-daemon-race-${process.pid}-${Date.now()}`
+            : path.join(tmpRoot, "daemon.sock");
+        const pidFile = path.join(tmpRoot, "daemon.pid");
+        const logFile1 = path.join(tmpRoot, "daemon1.log");
+        const logFile2 = path.join(tmpRoot, "daemon2.log");
+        const statusFile = path.join(tmpRoot, "daemon1-status.json");
+        const runnerScript = path.join(tmpRoot, "daemon1-runner.ts");
+
+        fs.writeFileSync(
+            runnerScript,
+            `
+import fs from "node:fs";
+import { RpcDaemon } from ${JSON.stringify(path.resolve("src/daemon.ts"))};
+import { DEFAULT_CONFIG } from ${JSON.stringify(path.resolve("src/types.ts"))};
+
+async function main() {
+    const setCalls: any[] = [];
+    let clearCount = 0;
+    let daemon: RpcDaemon;
+    const syncStatus = () => {
+        fs.writeFileSync(process.env.TEST_STATUS_FILE!, JSON.stringify({
+            details: daemon.stateMachine.getCurrentActivity()?.details ?? null,
+            status: daemon.stateMachine.getCurrentStatus(),
+            setCalls,
+            clearCount
+        }), "utf8");
+    };
+    const mockRpc = {
+        login: async () => {},
+        destroy: async () => {},
+        user: {
+            setActivity: async (act: any) => {
+                setCalls.push(act);
+                syncStatus();
+                return act;
+            },
+            clearActivity: async () => {
+                clearCount += 1;
+                syncStatus();
+            }
+        }
+    };
+    daemon = new RpcDaemon(DEFAULT_CONFIG, {
+        ipcPath: process.env.TEST_IPC_PATH!,
+        pidFile: process.env.TEST_PID_FILE!,
+        logFile: process.env.TEST_LOG_FILE!,
+        throttleMs: 0,
+        env: {},
+        rpcClient: mockRpc as any
+    });
+    await daemon.start();
+    syncStatus();
+    process.stdout.write("READY\\n");
+    process.on("SIGTERM", async () => {
+        await daemon.stop();
+        process.exit(0);
+    });
+    setInterval(() => {}, 1000);
+}
+
+main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+});
+`,
+            "utf8"
+        );
+
+        const child = spawn(process.execPath, ["--import", "tsx", runnerScript], {
+            stdio: ["ignore", "pipe", "pipe"],
+            env: {
+                ...process.env,
+                TEST_IPC_PATH: testPipe,
+                TEST_PID_FILE: pidFile,
+                TEST_LOG_FILE: logFile1,
+                TEST_STATUS_FILE: statusFile
+            }
+        });
+
+        let ready = false;
+        let childStderr = "";
+        child.stdout?.on("data", (chunk: Buffer | string) => {
+            if (chunk.toString().includes("READY")) {
+                ready = true;
+            }
+        });
+        child.stderr?.on("data", (chunk: Buffer | string) => {
+            childStderr += chunk.toString();
+        });
+
+        const prevInitialPayload = process.env.AGY_INITIAL_PAYLOAD;
+        try {
+            await waitForCondition(() => ready || child.exitCode !== null, 15_000);
+            assert.equal(ready, true, `daemon1 runner failed to become ready. stderr: ${childStderr}`);
+            assert.ok(child.pid && child.pid > 0);
+
+            const pidData = JSON.parse(fs.readFileSync(pidFile, "utf8")) as { pid: number; token: string };
+            assert.equal(pidData.pid, child.pid);
+
+            let daemon2ClearCount = 0;
+            let daemon2LoginCount = 0;
+            const mockRpc2 = {
+                login: async () => { daemon2LoginCount += 1; },
+                destroy: async () => {},
+                user: {
+                    setActivity: async () => {},
+                    clearActivity: async () => { daemon2ClearCount += 1; }
+                }
+            };
+
+            process.env.AGY_INITIAL_PAYLOAD = encodeInitialPayload({
+                event: "PreToolUse",
+                conversationId: "race-conv",
+                toolName: "read_file",
+                toolArgs: { Path: "src/daemon.ts" }
+            });
+
+            const daemon2 = new RpcDaemon(DEFAULT_CONFIG, {
+                ipcPath: testPipe,
+                pidFile,
+                logFile: logFile2,
+                throttleMs: 0,
+                env: {},
+                rpcClient: mockRpc2 as any
+            });
+
+            await assert.rejects(
+                () => daemon2.start(),
+                (err: unknown) => err instanceof DaemonAlreadyRunningError && err.existingPid === child.pid
+            );
+            assert.equal(process.env.AGY_INITIAL_PAYLOAD, undefined);
+            assert.equal(daemon2ClearCount, 0);
+            assert.equal(daemon2LoginCount, 0);
+
+            await waitForCondition(() => {
+                if (!fs.existsSync(statusFile)) return false;
+                const s = JSON.parse(fs.readFileSync(statusFile, "utf8"));
+                return s.details === "Reading daemon.ts";
+            }, 5000);
+
+            const finalStatus = JSON.parse(fs.readFileSync(statusFile, "utf8")) as {
+                details: string | null;
+                status: string;
+                clearCount: number;
+                setCalls: Array<{ details?: string }>;
+            };
+            assert.equal(finalStatus.details, "Reading daemon.ts");
+            assert.equal(finalStatus.status, PresenceStatus.EXECUTING_TOOL);
+            assert.equal(finalStatus.clearCount, 0);
+            assert.equal((JSON.parse(fs.readFileSync(pidFile, "utf8")) as { pid: number }).pid, child.pid);
+        } finally {
+            if (prevInitialPayload === undefined) {
+                delete process.env.AGY_INITIAL_PAYLOAD;
+            } else {
+                process.env.AGY_INITIAL_PAYLOAD = prevInitialPayload;
+            }
+            await terminateChildAndWait(child);
+            fs.rmSync(tmpRoot, { recursive: true, force: true });
+        }
+    });
+
+    it("recovers from unresponsive_pid by binding IPC and atomically reclaiming pidFile without killing the unrelated PID", async () => {
+        const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "agy-daemon-unresp-"));
+        const testPipe = process.platform === "win32"
+            ? `\\\\.\\pipe\\agy-daemon-unresp-${process.pid}-${Date.now()}`
+            : path.join(tmpRoot, "daemon.sock");
+        const pidFile = path.join(tmpRoot, "daemon.pid");
+        const logFile = path.join(tmpRoot, "daemon.log");
+
+        const unrelatedChild = spawn(process.execPath, ["-e", "setTimeout(() => {}, 20_000)"], {
+            stdio: "ignore"
+        });
+
+        const mockRpc = {
+            login: async () => {},
+            destroy: async () => {},
+            user: { setActivity: async () => {}, clearActivity: async () => {} }
+        };
+
+        const daemon = new RpcDaemon(DEFAULT_CONFIG, {
+            ipcPath: testPipe,
+            pidFile,
+            logFile,
+            throttleMs: 0,
+            env: {},
+            rpcClient: mockRpc as any
+        });
+
+        try {
+            assert.ok(unrelatedChild.pid && unrelatedChild.pid > 0);
+            fs.writeFileSync(
+                pidFile,
+                JSON.stringify({ pid: unrelatedChild.pid, token: "stale-reboot-token", startedAt: 1000 }),
+                "utf8"
+            );
+
+            await daemon.start();
+            assert.equal(daemon.ipcServer.isListening, true);
+            assert.equal(isPidAlive(unrelatedChild.pid), true);
+
+            const reclaimed = JSON.parse(fs.readFileSync(pidFile, "utf8")) as { pid: number; token: string };
+            assert.equal(reclaimed.pid, process.pid);
+            assert.notEqual(reclaimed.token, "stale-reboot-token");
+
+            const logContent = fs.readFileSync(logFile, "utf8");
+            assert.match(logContent, /\[WARN\]/);
+            assert.match(logContent, /unresponsive|stale/i);
+        } finally {
+            await daemon.stop();
+            await terminateChildAndWait(unrelatedChild);
+            fs.rmSync(tmpRoot, { recursive: true, force: true });
+        }
+    });
+
+    it("fails closed when pidFile or its parent directory is a symlink", async () => {
+        const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "agy-daemon-sym-"));
+        const testPipe = process.platform === "win32"
+            ? `\\\\.\\pipe\\agy-daemon-sym-${process.pid}-${Date.now()}`
+            : path.join(tmpRoot, "daemon.sock");
+        const logFile = path.join(tmpRoot, "daemon.log");
+
+        let loginCalls = 0;
+        const mockRpc = {
+            login: async () => { loginCalls += 1; },
+            destroy: async () => {},
+            user: { setActivity: async () => {}, clearActivity: async () => {} }
+        };
+
+        try {
+            const victim = path.join(tmpRoot, "victim.txt");
+            fs.writeFileSync(victim, "DO_NOT_TOUCH", "utf8");
+            const symPidFile = path.join(tmpRoot, "daemon.pid");
+
+            let fileSymlinkCreated = false;
+            try {
+                fs.symlinkSync(victim, symPidFile, process.platform === "win32" ? "file" : undefined);
+                fileSymlinkCreated = true;
+            } catch (err) {
+                if (!(process.platform === "win32" && (err as NodeJS.ErrnoException).code === "EPERM")) {
+                    throw err;
+                }
+            }
+
+            if (fileSymlinkCreated) {
+                const daemon = new RpcDaemon(DEFAULT_CONFIG, {
+                    ipcPath: testPipe,
+                    pidFile: symPidFile,
+                    logFile,
+                    env: {},
+                    rpcClient: mockRpc as any
+                });
+                await assert.rejects(() => daemon.start(), /unsafe|symlink|security/i);
+                assert.equal(daemon.ipcServer.isListening, false);
+                assert.equal(loginCalls, 0);
+                assert.equal(fs.readFileSync(victim, "utf8"), "DO_NOT_TOUCH");
+            }
+
+            const realDir = path.join(tmpRoot, "real-dir");
+            fs.mkdirSync(realDir);
+            const symDir = path.join(tmpRoot, "sym-dir");
+            let dirSymlinkCreated = false;
+            try {
+                fs.symlinkSync(realDir, symDir, process.platform === "win32" ? "junction" : "dir");
+                dirSymlinkCreated = true;
+            } catch (err) {
+                if (!(process.platform === "win32" && (err as NodeJS.ErrnoException).code === "EPERM")) {
+                    throw err;
+                }
+            }
+
+            if (dirSymlinkCreated) {
+                const daemon = new RpcDaemon(DEFAULT_CONFIG, {
+                    ipcPath: testPipe,
+                    pidFile: path.join(symDir, "daemon.pid"),
+                    logFile,
+                    env: {},
+                    rpcClient: mockRpc as any
+                });
+                await assert.rejects(() => daemon.start(), /unsafe|symlink|security/i);
+                assert.equal(daemon.ipcServer.isListening, false);
+                assert.equal(loginCalls, 0);
+                assert.equal(fs.existsSync(path.join(realDir, "daemon.pid")), false);
+            }
+
+            assert.ok(fileSymlinkCreated || dirSymlinkCreated, "Expected at least one symlink or junction check to run");
+        } finally {
+            fs.rmSync(tmpRoot, { recursive: true, force: true });
+        }
+    });
+
+    it("circuit-breaks failing webhooks after 3 HTTP 500 responses and logs sanitized warnings without leaking token", async () => {
+        const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "agy-daemon-cb-"));
+        const testPipe = process.platform === "win32"
+            ? `\\\\.\\pipe\\agy-daemon-cb-${process.pid}-${Date.now()}`
+            : path.join(tmpRoot, "daemon.sock");
+        const pidFile = path.join(tmpRoot, "daemon.pid");
+        const logFile = path.join(tmpRoot, "daemon.log");
+
+        const mockRpc = {
+            login: async () => {},
+            destroy: async () => {},
+            user: { setActivity: async () => {}, clearActivity: async () => {} }
+        };
+
+        let fetchCount = 0;
+        const failingWebhookFetch: typeof fetch = async () => {
+            fetchCount += 1;
+            return new Response("Internal Server Error", { status: 500 });
+        };
+
+        const webhookSecretToken = "super-secret-webhook-token-xyz";
+        const webhookUrl = `https://discord.com/api/webhooks/123456789/${webhookSecretToken}`;
+        const daemon = new RpcDaemon(
+            {
+                ...DEFAULT_CONFIG,
+                webhookUrl,
+                notifyMinSeconds: 1
+            },
+            {
+                ipcPath: testPipe,
+                pidFile,
+                logFile,
+                throttleMs: 0,
+                env: {},
+                rpcClient: mockRpc as any,
+                webhookFetch: failingWebhookFetch
+            }
+        );
+
+        try {
+            await daemon.start();
+
+            for (let turn = 1; turn <= 4; turn++) {
+                await daemon.handlePayload({
+                    event: "PreToolUse",
+                    conversationId: `conv-cb-${turn}`,
+                    toolName: "read_file",
+                    toolArgs: { Path: "src/daemon.ts" }
+                });
+                await new Promise((r) => setTimeout(r, 1050));
+                await daemon.handlePayload({
+                    event: "Stop",
+                    conversationId: `conv-cb-${turn}`,
+                    terminationReason: "NO_TOOL_CALL"
+                });
+
+                if (turn <= 3) {
+                    await waitForCondition(() => fetchCount === turn, 1000);
+                } else {
+                    await new Promise((r) => setTimeout(r, 80));
+                }
+            }
+
+            assert.equal(fetchCount, 3);
+        } finally {
+            await daemon.stop();
+        }
+
+        try {
+            const logContent = fs.readFileSync(logFile, "utf8");
+            assert.match(logContent, /\[WARN\]/);
+            assert.match(logContent, /http_5xx/);
+            assert.match(logContent, /circuit/i);
+            assert.equal(logContent.includes(webhookSecretToken), false);
+            assert.equal(logContent.includes("123456789"), false);
+        } finally {
+            fs.rmSync(tmpRoot, { recursive: true, force: true });
+        }
+    });
+
+    it("hot-reloads globalConfigPath changes via GlobalConfigWatcher without restarting daemon", async () => {
+        const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "agy-daemon-hotreload-"));
+        const testPipe = process.platform === "win32"
+            ? `\\\\.\\pipe\\agy-daemon-hotreload-${process.pid}-${Date.now()}`
+            : path.join(tmpRoot, "daemon.sock");
+        const pidFile = path.join(tmpRoot, "daemon.pid");
+        const logFile = path.join(tmpRoot, "daemon.log");
+        const globalConfigPath = path.join(tmpRoot, "antigravity-discord-rpc.json");
+
+        fs.writeFileSync(globalConfigPath, JSON.stringify({ privacyProfile: "balanced" }), "utf8");
+
+        const setCalls: any[] = [];
+        const mockRpc = {
+            login: async () => {},
+            destroy: async () => {},
+            user: {
+                setActivity: async (act: any) => {
+                    setCalls.push(act);
+                    return act;
+                },
+                clearActivity: async () => {}
+            }
+        };
+
+        const daemon = new RpcDaemon(
+            { ...DEFAULT_CONFIG, privacyProfile: "balanced" },
+            {
+                ipcPath: testPipe,
+                pidFile,
+                logFile,
+                globalConfigPath,
+                enableGlobalConfigWatch: true,
+                throttleMs: 0,
+                env: {},
+                rpcClient: mockRpc as any
+            }
+        );
+
+        try {
+            await daemon.start();
+            await daemon.handlePayload({
+                event: "PreToolUse",
+                conversationId: "conv-hotreload",
+                toolName: "read_file",
+                toolArgs: { Path: "src/daemon.ts" }
+            });
+
+            assert.equal(daemon.stateMachine.getCurrentActivity()?.details, "Reading daemon.ts");
+
+            fs.writeFileSync(globalConfigPath, JSON.stringify({ privacyProfile: "stealth" }), "utf8");
+
+            await waitForCondition(
+                () => daemon.stateMachine.getCurrentActivity()?.details === "Working in Antigravity",
+                5000
+            );
+            await waitForCondition(
+                () => setCalls.some((c) => c.details === "Working in Antigravity"),
+                2000
+            );
+
+            // Also verify hot-reloading idleTimeoutSeconds during WAITING_REVIEW and logEnabled=false
+            await daemon.handlePayload({
+                event: "Stop",
+                conversationId: "conv-hotreload",
+                terminationReason: "NO_TOOL_CALL"
+            });
+            assert.equal(daemon.stateMachine.getCurrentStatus(), PresenceStatus.WAITING_REVIEW);
+
+            fs.writeFileSync(
+                globalConfigPath,
+                JSON.stringify({
+                    privacyProfile: "balanced",
+                    idleTimeoutSeconds: 0.06,
+                    logEnabled: false
+                }),
+                "utf8"
+            );
+
+            await waitForCondition(
+                () => daemon.stateMachine.getCurrentStatus() === PresenceStatus.IDLE,
+                5000
+            );
+            assert.equal(daemon.stateMachine.getCurrentActivity()?.details, "Idling in workspace");
+        } finally {
+            await daemon.stop();
+            const logAfterDisable = fs.readFileSync(logFile, "utf8");
+            assert.match(logAfterDisable, /Reloaded global configuration/);
+            assert.equal(logAfterDisable.includes("Stopping RPC daemon"), false);
+            fs.rmSync(tmpRoot, { recursive: true, force: true });
         }
     });
 });
