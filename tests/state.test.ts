@@ -6,6 +6,7 @@ import os from "node:os";
 import { execFileSync } from "node:child_process";
 import { PresenceStateMachine } from "../src/state";
 import { PresenceStatus, DEFAULT_CONFIG, type CompletedTurnSummary } from "../src/types";
+import type { GitInfoResult } from "../src/git";
 
 describe("Presence State Machine", () => {
     it("transitions to THINKING on PreInvocation", async () => {
@@ -1548,5 +1549,239 @@ describe("Presence State Machine", () => {
         assert.equal(callCount, 2);
         assert.equal(reaped.prunedCount, 1);
         assert.equal(reaped.status, PresenceStatus.WAITING_REVIEW);
+    });
+
+    it("hot-reloads global config while preserving startup clientId, config reference, env overrides, and workspace overrides", async () => {
+        const dirDefault = fs.mkdtempSync(path.join(os.tmpdir(), "state-reload-default-"));
+        const dirWorkspaceOverride = fs.mkdtempSync(path.join(os.tmpdir(), "state-reload-ws-"));
+        try {
+            fs.mkdirSync(path.join(dirWorkspaceOverride, ".agents"), { recursive: true });
+            fs.writeFileSync(
+                path.join(dirWorkspaceOverride, ".agents", "discord-rpc.json"),
+                JSON.stringify({ privacyProfile: "balanced", idleTimeoutSeconds: 90 }),
+                "utf-8"
+            );
+
+            let fakeNow = 10_000;
+            const startupConfig = {
+                ...DEFAULT_CONFIG,
+                clientId: "111111111111111111",
+                privacyProfile: "balanced" as const,
+                idleTimeoutSeconds: 300,
+                customButtonLabel: "Startup",
+                customButtonUrl: "https://startup.example.com"
+            };
+            const sm = new PresenceStateMachine(startupConfig, {
+                now: () => fakeNow,
+                gitProbe: async () => ({ info: { repoName: "demo", branch: "main" }, timedOut: false })
+            });
+            const initialConfigRef = sm.config;
+
+            await sm.handleHook({
+                event: "PreToolUse",
+                conversationId: "c-default",
+                cwd: dirDefault,
+                toolName: "read_file",
+                toolArgs: { Path: "src/app.ts" }
+            });
+            assert.equal(sm.getCurrentActivity()?.details, "Reading app.ts");
+            assert.equal(sm.getActiveIdleTimeoutSeconds(), 300);
+
+            const reloaded = sm.updateGlobalConfig({
+                clientId: "999999999999999999",
+                privacyProfile: "stealth",
+                idleTimeoutSeconds: 60
+            });
+            assert.equal(sm.config, initialConfigRef);
+            assert.equal(sm.config.clientId, "111111111111111111");
+            assert.equal(sm.config.privacyProfile, "stealth");
+            assert.equal(sm.config.idleTimeoutSeconds, 60);
+            assert.equal(sm.config.customButtonLabel, undefined);
+            assert.equal(sm.config.customButtonUrl, undefined);
+            assert.equal(DEFAULT_CONFIG.privacyProfile, "balanced");
+            assert.equal(DEFAULT_CONFIG.idleTimeoutSeconds, 300);
+
+            assert.equal(reloaded?.details, "Working in Antigravity");
+            assert.equal(reloaded?.state, undefined);
+            assert.equal(sm.getCurrentActivity()?.details, "Working in Antigravity");
+            assert.equal(sm.getActiveIdleTimeoutSeconds(), 60);
+
+            // Workspace .agents/discord-rpc.json overrides continue winning over hot-reloaded global config
+            fakeNow = 12_000;
+            await sm.handleHook({
+                event: "PreToolUse",
+                conversationId: "c-ws",
+                cwd: dirWorkspaceOverride,
+                toolName: "edit_file",
+                toolArgs: { Path: "src/index.ts" }
+            });
+            const wsActivity = sm.updateGlobalConfig({
+                clientId: "999999999999999999",
+                privacyProfile: "stealth",
+                idleTimeoutSeconds: 45,
+                customButtonLabel: "Global Docs",
+                customButtonUrl: "https://docs.example.com"
+            });
+            assert.equal(sm.config.clientId, "111111111111111111");
+            assert.equal(wsActivity?.details, "Editing index.ts");
+            assert.deepEqual(wsActivity?.buttons, [{ label: "Global Docs", url: "https://docs.example.com" }]);
+            assert.equal(sm.getActiveIdleTimeoutSeconds(), 90);
+
+            // AGY_DISCORD_* env overrides continue winning over hot-reloaded global config
+            const envSm = new PresenceStateMachine(DEFAULT_CONFIG, {
+                now: () => fakeNow,
+                env: {
+                    AGY_DISCORD_CLIENT_ID: "222222222222222222",
+                    AGY_DISCORD_PRIVACY_PROFILE: "showcase",
+                    AGY_DISCORD_IDLE_TIMEOUT: "420"
+                },
+                gitProbe: async () => ({ info: {}, timedOut: false })
+            });
+            await envSm.handleHook({
+                event: "PreToolUse",
+                conversationId: "c-env",
+                cwd: dirDefault,
+                toolName: "run_command",
+                toolArgs: { toolSummary: "Run full suite" }
+            });
+            const envReloaded = envSm.updateGlobalConfig({
+                clientId: "999999999999999999",
+                privacyProfile: "stealth",
+                idleTimeoutSeconds: 30
+            });
+            assert.equal(envSm.config.clientId, "222222222222222222");
+            assert.equal(envSm.config.privacyProfile, "showcase");
+            assert.equal(envReloaded?.details, "Running: Run full suite");
+            assert.equal(envSm.getActiveIdleTimeoutSeconds(), 420);
+        } finally {
+            fs.rmSync(dirDefault, { recursive: true, force: true });
+            fs.rmSync(dirWorkspaceOverride, { recursive: true, force: true });
+        }
+    });
+
+    it("trips git circuit breaker after 3 timeouts, skips probes during cooldown, retains cached gitInfo, and recovers", async () => {
+        const dirSlow = fs.mkdtempSync(path.join(os.tmpdir(), "state-git-breaker-slow-"));
+        const dirHealthy = fs.mkdtempSync(path.join(os.tmpdir(), "state-git-breaker-ok-"));
+        try {
+            let fakeNow = 10_000;
+            let slowCalls = 0;
+            let healthyCalls = 0;
+            let slowResult: GitInfoResult = {
+                info: { repoName: "slow-repo", branch: "feat/initial" },
+                timedOut: false
+            };
+            const openedWorkspaces: string[] = [];
+
+            const sm = new PresenceStateMachine(DEFAULT_CONFIG, {
+                now: () => fakeNow,
+                gitProbe: async (dirPath) => {
+                    if (path.resolve(dirPath) === path.resolve(dirSlow)) {
+                        slowCalls += 1;
+                        return slowResult;
+                    }
+                    healthyCalls += 1;
+                    return { info: { repoName: "healthy-repo", branch: "main" }, timedOut: false };
+                },
+                onGitCircuitOpen: (workspaceKey) => {
+                    openedWorkspaces.push(workspaceKey);
+                }
+            });
+
+            // Initial healthy fetch populates cached gitInfo
+            const initialAct = await sm.handleHook({
+                event: "PreInvocation",
+                conversationId: "c-slow",
+                cwd: dirSlow
+            });
+            assert.equal(slowCalls, 1);
+            assert.equal(initialAct?.state, "Project: slow-repo (feat/initial)");
+
+            // Next 3 probes time out (each > 5s git cache TTL)
+            slowResult = { info: {}, timedOut: true };
+            fakeNow += 6_000;
+            await sm.handleHook({ event: "PreInvocation", conversationId: "c-slow", cwd: dirSlow });
+            assert.equal(slowCalls, 2);
+            assert.equal(openedWorkspaces.length, 0);
+
+            fakeNow += 6_000;
+            await sm.handleHook({ event: "PreInvocation", conversationId: "c-slow", cwd: dirSlow });
+            assert.equal(slowCalls, 3);
+            assert.equal(openedWorkspaces.length, 0);
+
+            fakeNow += 6_000;
+            const onTripAct = await sm.handleHook({ event: "PreInvocation", conversationId: "c-slow", cwd: dirSlow });
+            assert.equal(slowCalls, 4);
+            assert.equal(openedWorkspaces.length, 1);
+            // Cached gitInfo must remain intact after timeout
+            assert.equal(onTripAct?.state, "Project: slow-repo (feat/initial)");
+
+            // During 30s cooldown, gitProbe is skipped even past the 5s cache TTL
+            fakeNow += 10_000;
+            const duringCooldownAct = await sm.handleHook({
+                event: "PreInvocation",
+                conversationId: "c-slow",
+                cwd: dirSlow
+            });
+            assert.equal(slowCalls, 4);
+            assert.equal(duringCooldownAct?.state, "Project: slow-repo (feat/initial)");
+
+            // Healthy workspace has an isolated breaker and still probes normally
+            const healthyAct = await sm.handleHook({
+                event: "PreToolUse",
+                conversationId: "c-healthy",
+                cwd: dirHealthy,
+                toolName: "read_file"
+            });
+            assert.equal(healthyCalls, 1);
+            assert.equal(healthyAct?.state, "Project: healthy-repo (main)");
+
+            // After 30s cooldown expires, half-open probe runs and recovers on success
+            fakeNow += 25_000; // total 35s since trip >= 30s cooldown
+            slowResult = {
+                info: { repoName: "slow-repo", branch: "feat/recovered" },
+                timedOut: false
+            };
+            const recoveredAct = await sm.handleHook({
+                event: "PreToolUse",
+                conversationId: "c-slow",
+                cwd: dirSlow,
+                toolName: "edit_file"
+            });
+            assert.equal(slowCalls, 5);
+            assert.equal(recoveredAct?.state, "Project: slow-repo (feat/recovered)");
+        } finally {
+            fs.rmSync(dirSlow, { recursive: true, force: true });
+            fs.rmSync(dirHealthy, { recursive: true, force: true });
+        }
+    });
+
+    it("does not trip git circuit breaker on normal non-git responses", async () => {
+        const dirNonGit = fs.mkdtempSync(path.join(os.tmpdir(), "state-git-nongit-"));
+        try {
+            let fakeNow = 10_000;
+            let probeCalls = 0;
+            let openedCount = 0;
+
+            const sm = new PresenceStateMachine(DEFAULT_CONFIG, {
+                now: () => fakeNow,
+                gitProbe: async () => {
+                    probeCalls += 1;
+                    return { info: {}, timedOut: false };
+                },
+                onGitCircuitOpen: () => {
+                    openedCount += 1;
+                }
+            });
+
+            for (let i = 0; i < 5; i += 1) {
+                await sm.handleHook({ event: "PreInvocation", conversationId: "c-nongit", cwd: dirNonGit });
+                fakeNow += 6_000;
+            }
+
+            assert.equal(probeCalls, 5);
+            assert.equal(openedCount, 0);
+        } finally {
+            fs.rmSync(dirNonGit, { recursive: true, force: true });
+        }
     });
 });

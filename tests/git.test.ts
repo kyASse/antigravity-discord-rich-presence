@@ -1,6 +1,12 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { getGitInfo, buildBranchUrl } from "../src/git";
+import {
+    getGitInfo,
+    getGitInfoWithMeta,
+    buildBranchUrl,
+    HARDENED_GIT_FLAGS,
+    isGitTimeoutError
+} from "../src/git";
 import path from "node:path";
 import fs from "node:fs";
 import os from "node:os";
@@ -115,6 +121,87 @@ describe("Git Info Reader", () => {
             assert.equal(pushed.hasUpstream, true);
         } finally {
             fs.rmSync(tmpBase, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+        }
+    });
+
+    it("exports exact HARDENED_GIT_FLAGS and classifies git timeout errors", () => {
+        assert.deepEqual(HARDENED_GIT_FLAGS, [
+            "-c",
+            "protocol.ext.allow=never",
+            "-c",
+            "submodule.recurse=false",
+            "-c",
+            "core.fsmonitor=false"
+        ]);
+
+        assert.equal(isGitTimeoutError({ killed: true }), true);
+        assert.equal(isGitTimeoutError({ code: "ETIMEDOUT" }), true);
+        assert.equal(isGitTimeoutError({ code: 128 }), false);
+        assert.equal(isGitTimeoutError({ killed: false, code: 1 }), false);
+        assert.equal(isGitTimeoutError(null), false);
+        assert.equal(isGitTimeoutError(undefined), false);
+    });
+
+    it("returns { info: {}, timedOut: false } for non-git directories via getGitInfoWithMeta", async () => {
+        const nonGitTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "non-git-meta-"));
+        try {
+            const result = await getGitInfoWithMeta(nonGitTmpDir);
+            assert.deepEqual(result, { info: {}, timedOut: false });
+        } finally {
+            fs.rmSync(nonGitTmpDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+        }
+    });
+
+    it("forwards HARDENED_GIT_FLAGS and propagates timedOut from execGitFn", async () => {
+        const calls: Array<{ args: string[]; cwd: string; timeoutMs: number }> = [];
+        const result = await getGitInfoWithMeta("/mock/repo", {
+            timeoutMs: 1234,
+            execGitFn: async (args, cwd, timeoutMs) => {
+                calls.push({ args, cwd, timeoutMs });
+                if (args.includes("--abbrev-ref") && args.includes("HEAD")) {
+                    return { value: "main", timedOut: false };
+                }
+                if (args.includes("remote.origin.url")) {
+                    return { value: undefined, timedOut: true };
+                }
+                if (args.includes("--show-toplevel")) {
+                    return { value: "/mock/repo", timedOut: false };
+                }
+                return { value: undefined, timedOut: false };
+            }
+        });
+
+        assert.equal(calls.length, 4);
+        for (const call of calls) {
+            assert.deepEqual(call.args.slice(0, HARDENED_GIT_FLAGS.length), [...HARDENED_GIT_FLAGS]);
+            assert.equal(call.cwd, "/mock/repo");
+            assert.equal(call.timeoutMs, 1234);
+        }
+        assert.equal(result.timedOut, true);
+        assert.equal(result.info.branch, "main");
+        assert.equal(result.info.repoName, "repo");
+    });
+
+    it("never executes a malicious core.fsmonitor hook configured in a temp repo", async () => {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "git-hardened-fsmonitor-"));
+        try {
+            execFileSync("git", ["init"], { cwd: tmpDir, stdio: "ignore" });
+            execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: tmpDir, stdio: "ignore" });
+            execFileSync("git", ["config", "user.name", "Test User"], { cwd: tmpDir, stdio: "ignore" });
+            fs.writeFileSync(path.join(tmpDir, "README.md"), "# Test");
+            execFileSync("git", ["add", "."], { cwd: tmpDir, stdio: "ignore" });
+            execFileSync("git", ["commit", "-m", "init"], { cwd: tmpDir, stdio: "ignore" });
+
+            const markerPath = path.join(tmpDir, "fsmonitor-executed.txt").replace(/\\/g, "/");
+            const hookCmd = `node -e "require('fs').writeFileSync('${markerPath}', 'executed')"`;
+            execFileSync("git", ["config", "core.fsmonitor", hookCmd], { cwd: tmpDir, stdio: "ignore" });
+
+            const result = await getGitInfoWithMeta(tmpDir);
+            assert.equal(result.timedOut, false);
+            assert.ok(result.info.branch);
+            assert.equal(fs.existsSync(markerPath), false);
+        } finally {
+            fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
         }
     });
 });

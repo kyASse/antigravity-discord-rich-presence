@@ -6,7 +6,10 @@ import {
     isSensitiveFilename,
     mapToolToAction,
     truncateRpcText,
-    validateRpcButtonUrl
+    validateRpcButtonUrl,
+    sanitizeSecretText,
+    sanitizeHomeDirPaths,
+    sanitizeLogLine
 } from "../src/sanitizer";
 
 describe("Sanitizer", () => {
@@ -184,6 +187,145 @@ describe("Sanitizer", () => {
         assert.equal(
             mapToolToAction("run_command", { toolSummary: "Secret", CommandLine: "git status" }, "stealth"),
             "Running: git"
+        );
+    });
+
+    it("detects sensitive directory segments, system/host paths, and modern DB/auth files without plugin false positives", () => {
+        const sensitivePaths = [
+            "C:\\Users\\Alice\\.ssh\\id_rsa",
+            "C:\\Users\\Alice\\.ssh\\config",
+            "/home/alice/.aws/credentials",
+            "/home/alice/.aws/config",
+            "~/.gnupg/secring.gpg",
+            "~/.kube/config",
+            "~/.azure/accessTokens.json",
+            "/etc/shadow",
+            "/etc/gshadow",
+            "/etc/master.passwd",
+            "/etc/sudoers",
+            "C:\\Windows\\System32\\config\\SAM",
+            "C:\\Windows\\System32\\config\\SYSTEM",
+            "C:\\Windows\\System32\\config\\SECURITY",
+            "/Users/alice/Library/Keychains/login.keychain-db",
+            "/home/alice/.config/gh/hosts.yml",
+            "/home/alice/.config/gcloud/credentials.db",
+            "c:/users/alice/.gemini/config/config.json",
+            "~/.gemini/config/mcp_config.json",
+            "~/.gemini/antigravity/state.vscdb",
+            "~/.gemini/antigravity/conversations/abc.db",
+            "/tmp/oauth_creds.json",
+            "/tmp/google_accounts.json",
+            "/tmp/transcript.jsonl",
+            "/tmp/transcript_full.jsonl",
+            "/tmp/antigravity-discord-rpc.json",
+            "/tmp/.git-credentials",
+            "/tmp/.claude.json",
+            "/tmp/kubeconfig",
+            "/tmp/auth.json",
+            "/tmp/token.json",
+            "/tmp/keys.txt",
+            "/tmp/Login Data",
+            "/tmp/Local State",
+            "/tmp/Web Data",
+            "/tmp/Cookies",
+            "/tmp/vault.kdbx",
+            "/tmp/vpn.ovpn",
+            "/tmp/app.sqlite",
+            "/tmp/app.sqlite3",
+            "/tmp/app.db",
+            "id_ed25519_sk"
+        ];
+        for (const file of sensitivePaths) {
+            assert.equal(isSensitiveFilename(file), true, `Expected sensitive: ${file}`);
+        }
+
+        const safePaths = [
+            "C:\\Users\\Alice\\.gemini\\config\\plugins\\my-plugin\\src\\index.ts",
+            "/home/alice/.gemini/config/plugins/my-plugin/package.json",
+            "/workspace/project/src/config.json",
+            "C:\\Users\\Alice\\.ssh\\id_ed25519_sk.pub",
+            "/etc/shadow-utils-docs.md",
+            "C:\\Windows\\System32\\config\\sample.txt"
+        ];
+        for (const file of safePaths) {
+            assert.equal(isSensitiveFilename(file), false, `Expected non-sensitive: ${file}`);
+        }
+    });
+
+    it("masks modern API tokens, query params, and Discord webhooks in sanitizeCommand and sanitizeSecretText", () => {
+        const cmd = "curl https://generativelanguage.googleapis.com?key=AIzaSyDummyToken123456 -H 'x-api-key: sk-proj-secret123456'";
+        const maskedCmd = sanitizeCommand(cmd, false);
+        assert.ok(!maskedCmd.includes("AIzaSyDummyToken123456"), `Expected AIza masked in: ${maskedCmd}`);
+        assert.ok(!maskedCmd.includes("sk-proj-secret123456"), `Expected sk- masked in: ${maskedCmd}`);
+        assert.ok(maskedCmd.includes("?key=***"), `Expected query key masked in: ${maskedCmd}`);
+
+        assert.equal(sanitizeCommand("echo github_pat_1234567890abcdef", false), "echo ***");
+        assert.equal(sanitizeCommand("echo xai-1234567890", false), "echo ***");
+        assert.equal(sanitizeCommand("echo ghp_1234567890abcdef", false), "echo ***");
+        assert.equal(sanitizeCommand("curl https://example.com/hook?token=secret&foo=1", false), "curl https://example.com/hook?token=***&foo=1");
+        assert.equal(
+            sanitizeCommand("curl -X POST https://discord.com/api/webhooks/123456/abc-TOKEN_xyz", false),
+            "curl -X POST https://discord.com/api/webhooks/***/***"
+        );
+
+        // sanitizeSecretText masks Discord webhooks (including ptb/canary/discordapp/versioned), inline URL creds, query params, and tokens
+        assert.equal(
+            sanitizeSecretText("POST https://discord.com/api/webhooks/123456/abc-TOKEN_xyz failed"),
+            "POST https://discord.com/api/webhooks/***/*** failed"
+        );
+        assert.equal(
+            sanitizeSecretText("POST https://ptb.discordapp.com/api/v10/webhooks/999/secret_tok"),
+            "POST https://discord.com/api/webhooks/***/***"
+        );
+        assert.equal(
+            sanitizeSecretText("clone https://user:pass@github.com/org/repo.git?signature=sig123"),
+            "clone https://***@github.com/org/repo.git?signature=***"
+        );
+        assert.equal(
+            sanitizeSecretText("keys: sk-ant-secret123 AIzaSyDummyToken123456 xai-1234567890 github_pat_1234567890abcdef"),
+            "keys: *** *** *** ***"
+        );
+    });
+
+    it("redacts user home directory variants with <USER_HOME> and skips short home paths", () => {
+        const home = "C:\\Users\\Alice";
+        assert.equal(
+            sanitizeHomeDirPaths("Reading C:\\Users\\Alice\\repo\\file.ts", home),
+            "Reading <USER_HOME>\\repo\\file.ts"
+        );
+        assert.equal(
+            sanitizeHomeDirPaths("Reading C:/Users/Alice/repo/file.ts", home),
+            "Reading <USER_HOME>/repo/file.ts"
+        );
+        assert.equal(
+            sanitizeHomeDirPaths('{"path":"C:\\\\Users\\\\Alice\\\\repo\\\\file.ts"}', home),
+            '{"path":"<USER_HOME>\\\\repo\\\\file.ts"}'
+        );
+
+        if (process.platform === "win32") {
+            assert.equal(
+                sanitizeHomeDirPaths("Reading c:\\users\\alice\\repo\\file.ts", home),
+                "Reading <USER_HOME>\\repo\\file.ts"
+            );
+            assert.equal(
+                sanitizeHomeDirPaths("Reading c:/users/alice/repo/file.ts", home),
+                "Reading <USER_HOME>/repo/file.ts"
+            );
+        }
+
+        // Skips replacement if homeDir.length < 4
+        assert.equal(sanitizeHomeDirPaths("in /a/file.ts", "/a"), "in /a/file.ts");
+        assert.equal(sanitizeHomeDirPaths("in C:\\file.ts", "C:\\"), "in C:\\file.ts");
+    });
+
+    it("sanitizes log lines by collapsing newlines, masking secrets, and redacting home paths", () => {
+        assert.equal(
+            sanitizeLogLine("line1\r\nAuthorization: Bearer mysecret99 in C:\\Users\\Alice\\file", "C:\\Users\\Alice"),
+            "line1 Authorization: Bearer *** in <USER_HOME>\\file"
+        );
+        assert.equal(
+            sanitizeLogLine("err\n\nhttps://canary.discord.com/api/webhooks/123/tok\rC:/Users/Alice/.env", "C:\\Users\\Alice"),
+            "err https://discord.com/api/webhooks/***/*** <USER_HOME>/.env"
         );
     });
 });
