@@ -1,6 +1,6 @@
 {
   "name": "antigravity-discord-presence",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "description": "Discord Rich Presence plugin for Antigravity App",
   "type": "module",
   "main": "bin/dispatch.js",
@@ -17,7 +17,8 @@
     "install:plugin": "node tools/install-plugin.cjs",
     "version:check": "node scripts/bump-version.mjs --check",
     "version:bump": "node scripts/bump-version.mjs",
-    "test": "tsx --test tests/**/*.test.ts"
+    "test:gates": "tsx --test tests/gates/*.test.ts",
+    "test": "tsx --test tests/*.test.ts tests/gates/*.test.ts"
   },
   "keywords": [
     "antigravity",
