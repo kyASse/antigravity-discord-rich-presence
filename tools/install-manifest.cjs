@@ -507,9 +507,47 @@ function assertExistingTargetDirsSafe(targetDir) {
     return true;
 }
 
-function removeSafeEntry(absPath, relPath, targetRoot, protectedPaths, removedFiles, skippedProtected) {
-    if (isProtectedUserPath(relPath, protectedPaths)) {
-        skippedProtected.push(relPath);
+function assertSafeCleanupTree(absPath, relPath, targetRoot, protectedPaths, newManagedSet) {
+    const rel = normalizeRelPath(relPath);
+    if (isProtectedUserPath(rel, protectedPaths)) {
+        return;
+    }
+    if (newManagedSet && newManagedSet.has(rel)) {
+        return;
+    }
+    assertNoSymlinkPath(absPath, targetRoot);
+    let stats;
+    try {
+        stats = fs.lstatSync(absPath);
+    } catch (err) {
+        if (isEnoent(err)) {
+            return;
+        }
+        throw err;
+    }
+    if (stats.isDirectory()) {
+        const children = fs.readdirSync(absPath).sort();
+        for (const child of children) {
+            assertSafeCleanupTree(
+                path.join(absPath, child),
+                `${rel}/${child}`,
+                targetRoot,
+                protectedPaths,
+                newManagedSet
+            );
+        }
+    }
+}
+
+function removeSafeEntry(absPath, relPath, targetRoot, protectedPaths, newManagedSet, removedFiles, skippedProtected) {
+    const rel = normalizeRelPath(relPath);
+    if (isProtectedUserPath(rel, protectedPaths)) {
+        if (!skippedProtected.includes(rel)) {
+            skippedProtected.push(rel);
+        }
+        return;
+    }
+    if (newManagedSet && newManagedSet.has(rel)) {
         return;
     }
     assertNoSymlinkPath(absPath, targetRoot);
@@ -524,7 +562,7 @@ function removeSafeEntry(absPath, relPath, targetRoot, protectedPaths, removedFi
     }
     if (stats.isFile()) {
         fs.unlinkSync(absPath);
-        removedFiles.push(relPath);
+        removedFiles.push(rel);
         return;
     }
     if (stats.isDirectory()) {
@@ -532,9 +570,10 @@ function removeSafeEntry(absPath, relPath, targetRoot, protectedPaths, removedFi
         for (const child of children) {
             removeSafeEntry(
                 path.join(absPath, child),
-                `${relPath}/${child}`,
+                `${rel}/${child}`,
                 targetRoot,
                 protectedPaths,
+                newManagedSet,
                 removedFiles,
                 skippedProtected
             );
@@ -719,7 +758,13 @@ function executeAtomicInstall(options) {
 
     if (targetExisted) {
         for (const rel of cleanupRelPaths) {
-            assertNoSymlinkPath(path.join(resolvedTarget, ...rel.split("/")), resolvedTarget);
+            assertSafeCleanupTree(
+                path.join(resolvedTarget, ...rel.split("/")),
+                rel,
+                resolvedTarget,
+                PROTECTED_USER_PATHS,
+                newManagedSet
+            );
         }
     }
 
@@ -861,7 +906,7 @@ function executeAtomicInstall(options) {
 
         for (const rel of cleanupRelPaths) {
             const absPath = path.join(resolvedTarget, ...rel.split("/"));
-            removeSafeEntry(absPath, rel, resolvedTarget, PROTECTED_USER_PATHS, removedFiles, skippedProtected);
+            removeSafeEntry(absPath, rel, resolvedTarget, PROTECTED_USER_PATHS, newManagedSet, removedFiles, skippedProtected);
         }
 
         pruneEmptyManagedSubdirs(resolvedTarget, PROTECTED_USER_PATHS);
@@ -934,7 +979,9 @@ function executeUninstall(options) {
 
     const removedFiles = [];
     const skippedProtected = [];
+    const filesToRemove = [];
 
+    // Pre-check all safe non-protected manifest entries before deleting anything.
     for (const rawRel of Object.keys(manifest.files).sort()) {
         const rel = normalizeRelPath(rawRel);
         if (!isSafeManagedRelPath(rel)) {
@@ -956,14 +1003,19 @@ function executeUninstall(options) {
             throw err;
         }
         if (stats.isFile()) {
-            if (!dryRun) {
-                fs.unlinkSync(absPath);
-            }
-            removedFiles.push(rel);
+            filesToRemove.push({ rel, absPath });
         }
     }
 
+    for (const entry of filesToRemove) {
+        if (!dryRun) {
+            fs.unlinkSync(entry.absPath);
+        }
+        removedFiles.push(entry.rel);
+    }
+
     if (!dryRun) {
+        assertNoSymlinkPath(manifestPath, resolvedTarget);
         fs.unlinkSync(manifestPath);
         pruneEmptyManagedSubdirs(resolvedTarget, protectedList);
     }

@@ -535,4 +535,126 @@ describe("install-manifest & install-plugin", () => {
         assert.equal(uninstallJson.manifestRemoved, true);
         assert.equal(fs.existsSync(path.join(targetDir, "install-manifest.json")), false);
     });
+
+    it("preserves newly installed files when obsoletePaths contains an overlapping directory", () => {
+        const tmp = makeTempDir();
+        const sourceV1 = makeFixtureSource(path.join(tmp, "v1"), {}, "1.5.0");
+        const targetDir = path.join(tmp, "installed");
+        installer.executeAtomicInstall({ sourceDir: sourceV1, targetDir });
+
+        // Place an obsolete sibling file inside assets/ and sidecars/daemon/
+        writeFileTree(targetDir, {
+            "assets/old-sibling.txt": "remove me\n",
+            "sidecars/daemon/old-helper.mjs": "// stale helper\n"
+        });
+
+        const sourceV2 = makeFixtureSource(
+            path.join(tmp, "v2"),
+            {
+                "assets/logo.svg": "<svg>v2-logo</svg>\n",
+                "sidecars/daemon/main.mjs": "console.log('sidecar v2');\n"
+            },
+            "1.6.0"
+        );
+
+        const result = installer.executeAtomicInstall({
+            sourceDir: sourceV2,
+            targetDir,
+            obsoletePaths: ["assets/", "sidecars/daemon"]
+        });
+
+        assert.deepEqual(listTempArtifacts(targetDir), []);
+        // Newly installed managed files must remain intact
+        assert.equal(fs.readFileSync(path.join(targetDir, "assets", "logo.svg"), "utf8"), "<svg>v2-logo</svg>\n");
+        assert.equal(
+            fs.readFileSync(path.join(targetDir, "sidecars", "daemon", "main.mjs"), "utf8"),
+            "console.log('sidecar v2');\n"
+        );
+        assert.equal(fs.existsSync(path.join(targetDir, "sidecars", "daemon", "sidecar.json")), true);
+        // Obsolete siblings inside those shared directories should still be removed
+        assert.equal(fs.existsSync(path.join(targetDir, "assets", "old-sibling.txt")), false);
+        assert.equal(fs.existsSync(path.join(targetDir, "sidecars", "daemon", "old-helper.mjs")), false);
+        assert.ok(result.removedFiles.includes("assets/old-sibling.txt"));
+        assert.ok(result.removedFiles.includes("sidecars/daemon/old-helper.mjs"));
+    });
+
+    it("aborts before mutation when an obsolete directory contains a nested junction or hardlink", () => {
+        const tmp = makeTempDir();
+        const sourceV1 = makeFixtureSource(path.join(tmp, "v1"), {}, "1.5.0");
+        const sourceV2 = makeFixtureSource(
+            path.join(tmp, "v2"),
+            { "README.md": "# Upgraded V2\n" },
+            "1.6.0"
+        );
+        const outsideDir = path.join(tmp, "outside");
+        fs.mkdirSync(outsideDir, { recursive: true });
+        const outsideSentinel = path.join(outsideDir, "sentinel.txt");
+        fs.writeFileSync(outsideSentinel, "untouched\n", "utf8");
+
+        // 1. Nested directory junction inside obsolete directory
+        const targetJunction = path.join(tmp, "target-nested-junction");
+        installer.executeAtomicInstall({ sourceDir: sourceV1, targetDir: targetJunction });
+        const originalReadmeV1 = fs.readFileSync(path.join(targetJunction, "README.md"), "utf8");
+        const originalManifestV1 = fs.readFileSync(path.join(targetJunction, "install-manifest.json"), "utf8");
+        const obsoleteDir = path.join(targetJunction, "legacy", "sub");
+        fs.mkdirSync(obsoleteDir, { recursive: true });
+        fs.symlinkSync(outsideDir, path.join(obsoleteDir, "linked"), "junction");
+
+        assert.throws(
+            () => installer.executeAtomicInstall({
+                sourceDir: sourceV2,
+                targetDir: targetJunction,
+                obsoletePaths: ["legacy"]
+            }),
+            /symbolic link/i
+        );
+        assert.equal(fs.readFileSync(path.join(targetJunction, "README.md"), "utf8"), originalReadmeV1);
+        assert.equal(fs.readFileSync(path.join(targetJunction, "install-manifest.json"), "utf8"), originalManifestV1);
+        assert.equal(fs.readFileSync(outsideSentinel, "utf8"), "untouched\n");
+        assert.deepEqual(listTempArtifacts(targetJunction), []);
+
+        // 2. Nested hardlinked file inside obsolete directory
+        const targetHardlink = path.join(tmp, "target-nested-hardlink");
+        installer.executeAtomicInstall({ sourceDir: sourceV1, targetDir: targetHardlink });
+        const originalHardlinkManifestV1 = fs.readFileSync(path.join(targetHardlink, "install-manifest.json"), "utf8");
+        const obsoleteHardlinkDir = path.join(targetHardlink, "legacy", "sub");
+        fs.mkdirSync(obsoleteHardlinkDir, { recursive: true });
+        fs.linkSync(outsideSentinel, path.join(obsoleteHardlinkDir, "hardlinked.txt"));
+
+        assert.throws(
+            () => installer.executeAtomicInstall({
+                sourceDir: sourceV2,
+                targetDir: targetHardlink,
+                obsoletePaths: ["legacy/"]
+            }),
+            /hardlink/i
+        );
+        assert.equal(fs.readFileSync(path.join(targetHardlink, "README.md"), "utf8"), originalReadmeV1);
+        assert.equal(fs.readFileSync(path.join(targetHardlink, "install-manifest.json"), "utf8"), originalHardlinkManifestV1);
+        assert.equal(fs.readFileSync(outsideSentinel, "utf8"), "untouched\n");
+        assert.deepEqual(listTempArtifacts(targetHardlink), []);
+    });
+
+    it("aborts executeUninstall atomically without deleting earlier regular files when a later entry is hardlinked", () => {
+        const tmp = makeTempDir();
+        const sourceDir = makeFixtureSource(tmp);
+        const targetDir = path.join(tmp, "installed");
+        installer.executeAtomicInstall({ sourceDir, targetDir });
+
+        const outsideFile = path.join(tmp, "outside.txt");
+        fs.writeFileSync(outsideFile, "external-content\n", "utf8");
+
+        // README.md sorts before bin/cli.js; replace bin/cli.js with a hardlink
+        const readmePath = path.join(targetDir, "README.md");
+        const cliPath = path.join(targetDir, "bin", "cli.js");
+        const originalReadme = fs.readFileSync(readmePath, "utf8");
+        fs.unlinkSync(cliPath);
+        fs.linkSync(outsideFile, cliPath);
+
+        assert.throws(() => installer.executeUninstall({ targetDir }), /hardlink/i);
+        assert.equal(fs.existsSync(readmePath), true);
+        assert.equal(fs.readFileSync(readmePath, "utf8"), originalReadme);
+        assert.equal(fs.existsSync(path.join(targetDir, "install-manifest.json")), true);
+        assert.equal(fs.readFileSync(outsideFile, "utf8"), "external-content\n");
+    });
 });
