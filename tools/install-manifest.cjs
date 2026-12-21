@@ -662,7 +662,7 @@ function buildCleanupPlan(newManagedSet, obsoletePaths, previousManifest) {
         }
         let rel = normalizeRelPath(rawRel);
         if (rel.endsWith("/") && rel.length > 1) {
-            rel = rel.slice(0, -1);
+            rel = rel.replace(/\/+$/, "");
         }
         if (isProtectedUserPath(rel)) {
             addSkipped(rel);
@@ -702,7 +702,8 @@ function executeAtomicInstall(options) {
         dryRun = false,
         obsoletePaths = DEFAULT_OBSOLETE_PATHS,
         retryBackoffsMs = ATOMIC_RETRY_BACKOFFS_MS,
-        beforeSwapHook
+        beforeSwapHook,
+        beforeManifestWriteHook
     } = options || {};
 
     if (!sourceDir || !targetDir) {
@@ -836,7 +837,8 @@ function executeAtomicInstall(options) {
             entry.backupPath = backupPath;
         }
 
-        // Phase 3: Atomic swap with bounded retry backoff and full rollback on failure
+        // Phase 3: Atomic swap & manifest write with bounded retry backoff and full rollback on failure
+        const manifestPath = path.join(resolvedTarget, INSTALL_MANIFEST_FILENAME);
         try {
             for (let index = 0; index < entries.length; index++) {
                 const entry = entries[index];
@@ -848,6 +850,25 @@ function executeAtomicInstall(options) {
                 renameWithRetry(entry.stagedPath, entry.destPath, retryBackoffsMs);
                 swappedEntries.push(entry);
             }
+
+            const manifestFiles = {};
+            for (const entry of entries) {
+                manifestFiles[entry.relPath] = {
+                    sha256: entry.sha256,
+                    size: entry.size
+                };
+            }
+            const manifestPayload = {
+                schemaVersion: INSTALL_MANIFEST_SCHEMA_VERSION,
+                pluginVersion,
+                installedAt: new Date().toISOString(),
+                protectedUserPaths: [...PROTECTED_USER_PATHS],
+                files: manifestFiles
+            };
+            if (typeof beforeManifestWriteHook === "function") {
+                beforeManifestWriteHook(manifestPath);
+            }
+            writeManifestAtomic(manifestPath, resolvedTarget, manifestPayload, retryBackoffsMs);
         } catch (swapErr) {
             const rollbackErrors = [];
             for (let i = swappedEntries.length - 1; i >= 0; i--) {
@@ -858,6 +879,7 @@ function executeAtomicInstall(options) {
                         try {
                             renameWithRetry(entry.backupPath, entry.destPath, retryBackoffsMs);
                         } catch {
+                            assertNoSymlinkPath(entry.destPath, resolvedTarget);
                             fs.copyFileSync(entry.backupPath, entry.destPath);
                         }
                     } else {
@@ -886,24 +908,7 @@ function executeAtomicInstall(options) {
             throw swapErr;
         }
 
-        // Phase 4: Atomic 0o600 manifest write, safe obsolete cleanup, and empty dir prune
-        const manifestFiles = {};
-        for (const entry of entries) {
-            manifestFiles[entry.relPath] = {
-                sha256: entry.sha256,
-                size: entry.size
-            };
-        }
-        const manifestPath = path.join(resolvedTarget, INSTALL_MANIFEST_FILENAME);
-        const manifestPayload = {
-            schemaVersion: INSTALL_MANIFEST_SCHEMA_VERSION,
-            pluginVersion,
-            installedAt: new Date().toISOString(),
-            protectedUserPaths: [...PROTECTED_USER_PATHS],
-            files: manifestFiles
-        };
-        writeManifestAtomic(manifestPath, resolvedTarget, manifestPayload, retryBackoffsMs);
-
+        // Phase 4: Safe obsolete cleanup and empty dir prune
         for (const rel of cleanupRelPaths) {
             const absPath = path.join(resolvedTarget, ...rel.split("/"));
             removeSafeEntry(absPath, rel, resolvedTarget, PROTECTED_USER_PATHS, newManagedSet, removedFiles, skippedProtected);
@@ -1025,7 +1030,7 @@ function executeUninstall(options) {
         targetDir: resolvedTarget,
         removedFiles,
         skippedProtected,
-        manifestRemoved: true
+        manifestRemoved: !dryRun
     };
 }
 

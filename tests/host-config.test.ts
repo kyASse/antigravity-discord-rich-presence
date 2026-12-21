@@ -80,6 +80,10 @@ describe("host-config", () => {
             inferInstalledPluginDirName("/home/alice/.gemini/config/plugins/"),
             undefined
         );
+        assert.equal(
+            inferInstalledPluginDirName("/home/alice/plugins/outer-dir/plugins/inner-dir/bin/daemon.js"),
+            "inner-dir"
+        );
     });
 
     it("returns false when fallback plugin entry has enabled: false and true when enabled: true", () => {

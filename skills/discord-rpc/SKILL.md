@@ -37,9 +37,10 @@ human summaries:
 - **NEVER** print, echo, quote, log, or read back raw `webhookUrl` values,
   Discord webhook tokens, or raw user home directory paths in your response or
   shell output.
-- The CLI automatically redacts secrets (`<REDACTED_WEBHOOK>`) and home paths
-  (`<USER_HOME>`). Do not bypass it by inspecting or printing raw config secret
-  values in chat.
+- The CLI automatically redacts secrets (`https://discord.com/api/webhooks/***/***`
+  in free-form text and `"configured (redacted)"` / `"configured (invalid format, redacted)"` /
+  `"not configured"` in `--doctor`) and home paths (`<USER_HOME>`). Do not bypass
+  it by inspecting or printing raw config secret values in chat.
 
 ---
 

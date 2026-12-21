@@ -528,7 +528,7 @@ function inferInstalledPluginDirName(modulePath) {
   }
   const segments = targetPath.split(/[\\/]+/).filter(Boolean);
   const isWin32 = process.platform === "win32";
-  for (let i = 0; i < segments.length - 2; i++) {
+  for (let i = segments.length - 3; i >= 0; i--) {
     const segment = segments[i];
     const isPluginsDir = isWin32 ? segment.toLowerCase() === "plugins" : segment === "plugins";
     if (isPluginsDir) {
@@ -558,7 +558,7 @@ function isPluginEnabledInHostConfig(options) {
     return true;
   }
   const sig = `${st.mtimeMs}:${st.size}:${st.ctimeMs}`;
-  const cacheKey = `${resolvedPath}\0${candidateKeys.join(",")}`;
+  const cacheKey = `${resolvedPath}\0${candidateKeys.join("\0")}`;
   const cached = hostConfigCache.get(cacheKey);
   if (cached && cached.sig === sig) {
     hostConfigCache.delete(cacheKey);
@@ -1382,6 +1382,8 @@ async function handleDoctor(params) {
     message: sanitizeText(runtimeMessage, homedir)
   });
   const loaded = loadDaemonConfig({ env, globalConfigPath });
+  const rawWebhookUrl = loaded.config.webhookUrl;
+  const webhookUrlStatus = typeof rawWebhookUrl === "string" && rawWebhookUrl.length > 0 ? validateDiscordWebhookUrl(rawWebhookUrl) ? "configured (redacted)" : "configured (invalid format, redacted)" : "not configured";
   const effectiveConfig = {
     clientId: sanitizeText(loaded.config.clientId, homedir),
     privacyProfile: loaded.config.privacyProfile,
@@ -1397,7 +1399,7 @@ async function handleDoctor(params) {
     subagentTtlSeconds: Math.round(loaded.subagentTtlMs / 1e3),
     ...loaded.config.customButtonLabel !== void 0 ? { customButtonLabel: sanitizeText(loaded.config.customButtonLabel, homedir) } : {},
     ...loaded.config.customButtonUrl !== void 0 ? { customButtonUrl: sanitizeText(loaded.config.customButtonUrl, homedir) } : {},
-    webhookUrl: loaded.config.webhookUrl ? "configured (redacted)" : "not configured"
+    webhookUrl: webhookUrlStatus
   };
   const failCount = checks.filter((c) => c.level === "FAIL").length;
   const warnCount = checks.filter((c) => c.level === "WARN").length;
@@ -1561,7 +1563,7 @@ if (isDirectExecution(process.argv[1], import.meta.url)) {
     process.stdout.write(result.output + "\n");
     process.exitCode = result.exitCode;
   }).catch(() => {
-    process.stdout.write("Unexpected CLI error.\n");
+    process.stderr.write("Unexpected CLI error.\n");
     process.exitCode = 1;
   });
 }

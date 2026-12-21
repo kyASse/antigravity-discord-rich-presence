@@ -591,6 +591,13 @@ async function handleDoctor(params: {
     });
 
     const loaded = loadDaemonConfig({ env, globalConfigPath });
+    const rawWebhookUrl = loaded.config.webhookUrl;
+    const webhookUrlStatus =
+        typeof rawWebhookUrl === "string" && rawWebhookUrl.length > 0
+            ? (validateDiscordWebhookUrl(rawWebhookUrl)
+                ? "configured (redacted)"
+                : "configured (invalid format, redacted)")
+            : "not configured";
     const effectiveConfig: Record<string, unknown> = {
         clientId: sanitizeText(loaded.config.clientId, homedir),
         privacyProfile: loaded.config.privacyProfile,
@@ -610,7 +617,7 @@ async function handleDoctor(params: {
         ...(loaded.config.customButtonUrl !== undefined
             ? { customButtonUrl: sanitizeText(loaded.config.customButtonUrl, homedir) }
             : {}),
-        webhookUrl: loaded.config.webhookUrl ? "configured (redacted)" : "not configured"
+        webhookUrl: webhookUrlStatus
     };
 
     const failCount = checks.filter((c) => c.level === "FAIL").length;
@@ -814,7 +821,7 @@ if (isDirectExecution(process.argv[1], import.meta.url)) {
             process.exitCode = result.exitCode;
         })
         .catch(() => {
-            process.stdout.write("Unexpected CLI error.\n");
+            process.stderr.write("Unexpected CLI error.\n");
             process.exitCode = 1;
         });
 }

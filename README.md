@@ -126,7 +126,7 @@ npm run test-webhook
 node bin/cli.js --test-webhook --json
 ```
 
-All CLI outputs redact webhook tokens (`<REDACTED_WEBHOOK>`) and home directory paths (`<USER_HOME>`).
+All CLI outputs redact webhook URLs (`https://discord.com/api/webhooks/***/***` in free-form text, and `"configured (redacted)"` / `"configured (invalid format, redacted)"` / `"not configured"` in `--doctor`) and home directory paths (`<USER_HOME>`).
 
 ### Bundled Agent Skill
 

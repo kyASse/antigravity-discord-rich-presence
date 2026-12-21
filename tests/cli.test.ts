@@ -424,6 +424,52 @@ describe("cli", () => {
             assert.equal(parsed.checks.find((c) => c.id === "daemon-runtime")?.level, "FAIL");
             assert.match(parsed.checks.find((c) => c.id === "daemon-runtime")?.message ?? "", /hardlink/i);
         });
+
+        it("labels invalid-format webhookUrl without echoing raw URL", async () => {
+            const fx = setupIsolatedFixture();
+            writeJson(fx.globalConfigPath, { webhookUrl: INVALID_WEBHOOK_URL });
+
+            const jsonRes = await runCli(["--doctor", "--json", "--cwd", fx.cwd], {
+                env: fx.env,
+                homedir: fx.homedir,
+                nodeVersion: "v22.11.0",
+                globalConfigPath: fx.globalConfigPath,
+                hostConfigPath: fx.hostConfigPath,
+                pidFile: fx.pidFile,
+                logFile: fx.logFile,
+                probeDiscordIpc: async () => ["\\\\.\\pipe\\discord-ipc-0"],
+                queryDaemonStatus: async () => makeRunningSnapshot()
+            });
+
+            assert.equal(jsonRes.exitCode, 0);
+            const parsed = JSON.parse(jsonRes.output) as {
+                ok: boolean;
+                effectiveConfig: Record<string, unknown>;
+            };
+            assert.equal(parsed.ok, true);
+            assert.equal(parsed.effectiveConfig.webhookUrl, "configured (invalid format, redacted)");
+            assert.ok(!jsonRes.output.includes(INVALID_WEBHOOK_URL));
+            assert.ok(!jsonRes.output.includes("secret-token-xyz"));
+            assert.ok(!jsonRes.output.includes("evil.example"));
+
+            const textRes = await runCli(["--doctor", "--cwd", fx.cwd], {
+                env: fx.env,
+                homedir: fx.homedir,
+                nodeVersion: "v22.11.0",
+                globalConfigPath: fx.globalConfigPath,
+                hostConfigPath: fx.hostConfigPath,
+                pidFile: fx.pidFile,
+                logFile: fx.logFile,
+                probeDiscordIpc: async () => ["\\\\.\\pipe\\discord-ipc-0"],
+                queryDaemonStatus: async () => makeRunningSnapshot()
+            });
+
+            assert.equal(textRes.exitCode, 0);
+            assert.ok(textRes.output.includes("configured (invalid format, redacted)"));
+            assert.ok(!textRes.output.includes(INVALID_WEBHOOK_URL));
+            assert.ok(!textRes.output.includes("secret-token-xyz"));
+            assert.ok(!textRes.output.includes("evil.example"));
+        });
     });
 
     describe("--test-webhook", () => {

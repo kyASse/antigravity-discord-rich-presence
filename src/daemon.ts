@@ -1038,8 +1038,9 @@ export class RpcDaemon {
             if (this.sidecarMode) {
                 const currentStatus = this.stateMachine.getCurrentStatus();
                 if (
-                    currentStatus === PresenceStatus.IDLE ||
-                    currentStatus === PresenceStatus.STOPPED
+                    (currentStatus === PresenceStatus.IDLE ||
+                        currentStatus === PresenceStatus.STOPPED) &&
+                    this._isConnected
                 ) {
                     this.logger.info("Inactivity watchdog triggered in sidecar mode; clearing presence");
                     this.schedulePresenceUpdate(null);

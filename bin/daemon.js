@@ -32291,7 +32291,7 @@ function inferInstalledPluginDirName(modulePath) {
   }
   const segments = targetPath.split(/[\\/]+/).filter(Boolean);
   const isWin32 = process.platform === "win32";
-  for (let i = 0; i < segments.length - 2; i++) {
+  for (let i = segments.length - 3; i >= 0; i--) {
     const segment = segments[i];
     const isPluginsDir = isWin32 ? segment.toLowerCase() === "plugins" : segment === "plugins";
     if (isPluginsDir) {
@@ -32321,7 +32321,7 @@ function isPluginEnabledInHostConfig(options) {
     return true;
   }
   const sig = `${st.mtimeMs}:${st.size}:${st.ctimeMs}`;
-  const cacheKey = `${resolvedPath}\0${candidateKeys.join(",")}`;
+  const cacheKey = `${resolvedPath}\0${candidateKeys.join("\0")}`;
   const cached = hostConfigCache.get(cacheKey);
   if (cached && cached.sig === sig) {
     hostConfigCache.delete(cacheKey);
@@ -35547,7 +35547,7 @@ var RpcDaemon = class {
       if (this.isStopping) return;
       if (this.sidecarMode) {
         const currentStatus = this.stateMachine.getCurrentStatus();
-        if (currentStatus === "IDLE" /* IDLE */ || currentStatus === "STOPPED" /* STOPPED */) {
+        if ((currentStatus === "IDLE" /* IDLE */ || currentStatus === "STOPPED" /* STOPPED */) && this._isConnected) {
           this.logger.info("Inactivity watchdog triggered in sidecar mode; clearing presence");
           this.schedulePresenceUpdate(null);
         }

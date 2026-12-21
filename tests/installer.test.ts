@@ -63,6 +63,7 @@ interface InstallManifestModule {
         obsoletePaths?: readonly string[];
         retryBackoffsMs?: readonly number[];
         beforeSwapHook?: (relPath: string, index: number) => void;
+        beforeManifestWriteHook?: (manifestPath: string) => void;
     }) => InstallResult;
     executeUninstall: (options: { targetDir: string; dryRun?: boolean }) => UninstallResult;
 }
@@ -484,6 +485,7 @@ describe("install-manifest & install-plugin", () => {
 
         const dry = installer.executeUninstall({ targetDir, dryRun: true });
         assert.equal(dry.dryRun, true);
+        assert.equal(dry.manifestRemoved, false);
         assert.equal(fs.existsSync(path.join(targetDir, "install-manifest.json")), true);
         assert.equal(fs.existsSync(path.join(targetDir, "bin", "daemon.js")), true);
 
@@ -656,5 +658,69 @@ describe("install-manifest & install-plugin", () => {
         assert.equal(fs.readFileSync(readmePath, "utf8"), originalReadme);
         assert.equal(fs.existsSync(path.join(targetDir, "install-manifest.json")), true);
         assert.equal(fs.readFileSync(outsideFile, "utf8"), "external-content\n");
+    });
+
+    it("rolls back all swapped and created files when manifest write fails", () => {
+        const tmp = makeTempDir();
+        const sourceV1 = makeFixtureSource(path.join(tmp, "v1"), {}, "1.5.0");
+        const targetDir = path.join(tmp, "upgrade-target");
+        installer.executeAtomicInstall({ sourceDir: sourceV1, targetDir });
+
+        const originalReadmeBytes = fs.readFileSync(path.join(targetDir, "README.md"));
+        const originalDaemonBytes = fs.readFileSync(path.join(targetDir, "bin", "daemon.js"));
+        const originalManifestBytes = fs.readFileSync(path.join(targetDir, "install-manifest.json"));
+
+        const sourceV2 = makeFixtureSource(
+            path.join(tmp, "v2"),
+            {
+                "README.md": "# V2 Changed\n",
+                "bin/daemon.js": "console.log('v2 daemon');\n",
+                "assets/new-file.txt": "new v2 asset\n",
+                "assets/stale.txt": "should not be installed\n"
+            },
+            "1.6.0"
+        );
+        const obsoleteFile = path.join(targetDir, "assets", "obsolete.txt");
+        fs.writeFileSync(obsoleteFile, "keep on rollback\n", "utf8");
+
+        assert.throws(
+            () =>
+                installer.executeAtomicInstall({
+                    sourceDir: sourceV2,
+                    targetDir,
+                    obsoletePaths: ["assets/obsolete.txt"],
+                    retryBackoffsMs: [1],
+                    beforeManifestWriteHook: () => {
+                        throw new Error("simulated manifest write failure");
+                    }
+                }),
+            /simulated manifest write failure/
+        );
+
+        assert.deepEqual(fs.readFileSync(path.join(targetDir, "README.md")), originalReadmeBytes);
+        assert.deepEqual(fs.readFileSync(path.join(targetDir, "bin", "daemon.js")), originalDaemonBytes);
+        assert.deepEqual(fs.readFileSync(path.join(targetDir, "install-manifest.json")), originalManifestBytes);
+        assert.equal(fs.existsSync(path.join(targetDir, "assets", "new-file.txt")), false);
+        assert.equal(fs.existsSync(obsoleteFile), true);
+        assert.deepEqual(listTempArtifacts(targetDir), []);
+
+        // Fresh install manifest write failure removes all newly created files
+        const freshTarget = path.join(tmp, "fresh-manifest-fail");
+        assert.throws(
+            () =>
+                installer.executeAtomicInstall({
+                    sourceDir: sourceV1,
+                    targetDir: freshTarget,
+                    retryBackoffsMs: [1],
+                    beforeManifestWriteHook: () => {
+                        throw new Error("simulated fresh manifest failure");
+                    }
+                }),
+            /simulated fresh manifest failure/
+        );
+        assert.equal(fs.existsSync(path.join(freshTarget, "README.md")), false);
+        assert.equal(fs.existsSync(path.join(freshTarget, "bin", "daemon.js")), false);
+        assert.equal(fs.existsSync(path.join(freshTarget, "install-manifest.json")), false);
+        assert.deepEqual(listTempArtifacts(freshTarget), []);
     });
 });
