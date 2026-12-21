@@ -6937,7 +6937,7 @@ var require_IPC = __commonJS({
         }
       }
     ];
-    var createSocket = async (path9) => {
+    var createSocket = async (path11) => {
       return new Promise((resolve, reject) => {
         const onError = () => {
           socket.removeListener("connect", onConnect);
@@ -6948,10 +6948,10 @@ var require_IPC = __commonJS({
           resolve(socket);
         };
         let socket;
-        if (typeof path9 === "string")
-          socket = node_net_1.default.createConnection(path9);
+        if (typeof path11 === "string")
+          socket = node_net_1.default.createConnection(path11);
         else
-          socket = node_net_1.default.createConnection(path9[0], path9[1]);
+          socket = node_net_1.default.createConnection(path11[0], path11[1]);
         socket.once("connect", onConnect);
         socket.once("error", onError);
       });
@@ -7032,8 +7032,8 @@ var require_IPC = __commonJS({
 ${useablePath.map((x) => Array.isArray(x) ? `${x[1]}:${x[0]}` : x).join("\n")}`);
           if (useablePath.length === 0)
             return reject(new RPCError_1.RPCError(Transport_1.CUSTOM_RPC_ERROR_CODE.COULD_NOT_FIND_CLIENT, "Unable to find any Discord client"));
-          for (const path9 of useablePath) {
-            const socket = await createSocket(path9).catch(() => void 0);
+          for (const path11 of useablePath) {
+            const socket = await createSocket(path11).catch(() => void 0);
             if (socket)
               return resolve(socket);
           }
@@ -8066,13 +8066,13 @@ var require_ClientUser = __commonJS({
       async openGiftCodeBrowser(code) {
         return (await this.client.request("GIFT_CODE_BROWSER", { code })).data;
       }
-      async brainTreePopupBridgeCallback(state, path9, query) {
-        return (await this.client.request("BRAINTREE_POPUP_BRIDGE_CALLBACK", { state, path: path9, query })).data;
+      async brainTreePopupBridgeCallback(state, path11, query) {
+        return (await this.client.request("BRAINTREE_POPUP_BRIDGE_CALLBACK", { state, path: path11, query })).data;
       }
-      async billingPopupBridgeCallback(state, path9, query, paymentSourceType) {
+      async billingPopupBridgeCallback(state, path11, query, paymentSourceType) {
         return (await this.client.request("BILLING_POPUP_BRIDGE_CALLBACK", {
           state,
-          path: path9,
+          path: path11,
           query,
           payment_source_type: paymentSourceType
         })).data;
@@ -9068,14 +9068,14 @@ var require_util = __commonJS({
         }
         const port = url.port != null ? url.port : url.protocol === "https:" ? 443 : 80;
         let origin = url.origin != null ? url.origin : `${url.protocol || ""}//${url.hostname || ""}:${port}`;
-        let path9 = url.path != null ? url.path : `${url.pathname || ""}${url.search || ""}`;
+        let path11 = url.path != null ? url.path : `${url.pathname || ""}${url.search || ""}`;
         if (origin[origin.length - 1] === "/") {
           origin = origin.slice(0, origin.length - 1);
         }
-        if (path9 && path9[0] !== "/") {
-          path9 = `/${path9}`;
+        if (path11 && path11[0] !== "/") {
+          path11 = `/${path11}`;
         }
-        return new URL(`${origin}${path9}`);
+        return new URL(`${origin}${path11}`);
       }
       if (!isHttpOrHttpsPrefixed(url.origin || url.protocol)) {
         throw new InvalidArgumentError("Invalid URL protocol: the URL must start with `http:` or `https:`.");
@@ -9526,39 +9526,39 @@ var require_diagnostics = __commonJS({
       });
       diagnosticsChannel.channel("undici:client:sendHeaders").subscribe((evt) => {
         const {
-          request: { method, path: path9, origin }
+          request: { method, path: path11, origin }
         } = evt;
-        debuglog("sending request to %s %s/%s", method, origin, path9);
+        debuglog("sending request to %s %s/%s", method, origin, path11);
       });
       diagnosticsChannel.channel("undici:request:headers").subscribe((evt) => {
         const {
-          request: { method, path: path9, origin },
+          request: { method, path: path11, origin },
           response: { statusCode }
         } = evt;
         debuglog(
           "received response to %s %s/%s - HTTP %d",
           method,
           origin,
-          path9,
+          path11,
           statusCode
         );
       });
       diagnosticsChannel.channel("undici:request:trailers").subscribe((evt) => {
         const {
-          request: { method, path: path9, origin }
+          request: { method, path: path11, origin }
         } = evt;
-        debuglog("trailers received from %s %s/%s", method, origin, path9);
+        debuglog("trailers received from %s %s/%s", method, origin, path11);
       });
       diagnosticsChannel.channel("undici:request:error").subscribe((evt) => {
         const {
-          request: { method, path: path9, origin },
+          request: { method, path: path11, origin },
           error
         } = evt;
         debuglog(
           "request to %s %s/%s errored - %s",
           method,
           origin,
-          path9,
+          path11,
           error.message
         );
       });
@@ -9607,9 +9607,9 @@ var require_diagnostics = __commonJS({
         });
         diagnosticsChannel.channel("undici:client:sendHeaders").subscribe((evt) => {
           const {
-            request: { method, path: path9, origin }
+            request: { method, path: path11, origin }
           } = evt;
-          debuglog("sending request to %s %s/%s", method, origin, path9);
+          debuglog("sending request to %s %s/%s", method, origin, path11);
         });
       }
       diagnosticsChannel.channel("undici:websocket:open").subscribe((evt) => {
@@ -9672,7 +9672,7 @@ var require_request = __commonJS({
     var kHandler = Symbol("handler");
     var Request = class {
       constructor(origin, {
-        path: path9,
+        path: path11,
         method,
         body,
         headers,
@@ -9687,11 +9687,11 @@ var require_request = __commonJS({
         expectContinue,
         servername
       }, handler) {
-        if (typeof path9 !== "string") {
+        if (typeof path11 !== "string") {
           throw new InvalidArgumentError("path must be a string");
-        } else if (path9[0] !== "/" && !(path9.startsWith("http://") || path9.startsWith("https://")) && method !== "CONNECT") {
+        } else if (path11[0] !== "/" && !(path11.startsWith("http://") || path11.startsWith("https://")) && method !== "CONNECT") {
           throw new InvalidArgumentError("path must be an absolute URL or start with a slash");
-        } else if (invalidPathRegex.test(path9)) {
+        } else if (invalidPathRegex.test(path11)) {
           throw new InvalidArgumentError("invalid request path");
         }
         if (typeof method !== "string") {
@@ -9757,7 +9757,7 @@ var require_request = __commonJS({
         this.completed = false;
         this.aborted = false;
         this.upgrade = upgrade || null;
-        this.path = query ? buildURL(path9, query) : path9;
+        this.path = query ? buildURL(path11, query) : path11;
         this.origin = origin;
         this.idempotent = idempotent == null ? method === "HEAD" || method === "GET" : idempotent;
         this.blocking = blocking == null ? false : blocking;
@@ -14450,7 +14450,7 @@ var require_client_h1 = __commonJS({
       return method !== "GET" && method !== "HEAD" && method !== "OPTIONS" && method !== "TRACE" && method !== "CONNECT";
     }
     function writeH1(client, request) {
-      const { method, path: path9, host, upgrade, blocking, reset } = request;
+      const { method, path: path11, host, upgrade, blocking, reset } = request;
       let { body, headers, contentLength } = request;
       const expectsPayload = method === "PUT" || method === "POST" || method === "PATCH" || method === "QUERY" || method === "PROPFIND" || method === "PROPPATCH";
       if (util.isFormDataLike(body)) {
@@ -14531,7 +14531,7 @@ var require_client_h1 = __commonJS({
       if (blocking) {
         socket[kBlocking] = true;
       }
-      let header = `${method} ${path9} HTTP/1.1\r
+      let header = `${method} ${path11} HTTP/1.1\r
 `;
       if (typeof host === "string") {
         header += `host: ${host}\r
@@ -15060,7 +15060,7 @@ var require_client_h2 = __commonJS({
     }
     function writeH2(client, request) {
       const session = client[kHTTP2Session];
-      const { method, path: path9, host, upgrade, expectContinue, signal, headers: reqHeaders } = request;
+      const { method, path: path11, host, upgrade, expectContinue, signal, headers: reqHeaders } = request;
       let { body } = request;
       if (upgrade) {
         util.errorRequest(client, request, new Error("Upgrade not supported for H2"));
@@ -15157,7 +15157,7 @@ var require_client_h2 = __commonJS({
         });
         return true;
       }
-      headers[HTTP2_HEADER_PATH] = path9;
+      headers[HTTP2_HEADER_PATH] = path11;
       headers[HTTP2_HEADER_SCHEME] = "https";
       const expectsPayload = method === "PUT" || method === "POST" || method === "PATCH";
       if (body && typeof body.read === "function") {
@@ -15510,9 +15510,9 @@ var require_redirect_handler = __commonJS({
           return this.handler.onHeaders(statusCode, headers, resume, statusText);
         }
         const { origin, pathname, search } = util.parseURL(new URL(this.location, this.opts.origin && new URL(this.opts.path, this.opts.origin)));
-        const path9 = search ? `${pathname}${search}` : pathname;
+        const path11 = search ? `${pathname}${search}` : pathname;
         this.opts.headers = cleanRequestHeaders(this.opts.headers, statusCode === 303, this.opts.origin !== origin);
-        this.opts.path = path9;
+        this.opts.path = path11;
         this.opts.origin = origin;
         this.opts.maxRedirections = 0;
         this.opts.query = null;
@@ -16751,10 +16751,10 @@ var require_proxy_agent = __commonJS({
         };
         const {
           origin,
-          path: path9 = "/",
+          path: path11 = "/",
           headers = {}
         } = opts;
-        opts.path = origin + path9;
+        opts.path = origin + path11;
         if (!("host" in headers) && !("Host" in headers)) {
           const { host } = new URL2(origin);
           headers.host = host;
@@ -18726,20 +18726,20 @@ var require_mock_utils = __commonJS({
       }
       return true;
     }
-    function safeUrl(path9) {
-      if (typeof path9 !== "string") {
-        return path9;
+    function safeUrl(path11) {
+      if (typeof path11 !== "string") {
+        return path11;
       }
-      const pathSegments = path9.split("?");
+      const pathSegments = path11.split("?");
       if (pathSegments.length !== 2) {
-        return path9;
+        return path11;
       }
       const qp = new URLSearchParams(pathSegments.pop());
       qp.sort();
       return [...pathSegments, qp.toString()].join("?");
     }
-    function matchKey(mockDispatch2, { path: path9, method, body, headers }) {
-      const pathMatch = matchValue(mockDispatch2.path, path9);
+    function matchKey(mockDispatch2, { path: path11, method, body, headers }) {
+      const pathMatch = matchValue(mockDispatch2.path, path11);
       const methodMatch = matchValue(mockDispatch2.method, method);
       const bodyMatch = typeof mockDispatch2.body !== "undefined" ? matchValue(mockDispatch2.body, body) : true;
       const headersMatch = matchHeaders(mockDispatch2, headers);
@@ -18761,7 +18761,7 @@ var require_mock_utils = __commonJS({
     function getMockDispatch(mockDispatches, key) {
       const basePath = key.query ? buildURL(key.path, key.query) : key.path;
       const resolvedPath = typeof basePath === "string" ? safeUrl(basePath) : basePath;
-      let matchedMockDispatches = mockDispatches.filter(({ consumed }) => !consumed).filter(({ path: path9 }) => matchValue(safeUrl(path9), resolvedPath));
+      let matchedMockDispatches = mockDispatches.filter(({ consumed }) => !consumed).filter(({ path: path11 }) => matchValue(safeUrl(path11), resolvedPath));
       if (matchedMockDispatches.length === 0) {
         throw new MockNotMatchedError(`Mock dispatch not matched for path '${resolvedPath}'`);
       }
@@ -18799,9 +18799,9 @@ var require_mock_utils = __commonJS({
       }
     }
     function buildKey(opts) {
-      const { path: path9, method, body, headers, query } = opts;
+      const { path: path11, method, body, headers, query } = opts;
       return {
-        path: path9,
+        path: path11,
         method,
         body,
         headers,
@@ -19264,10 +19264,10 @@ var require_pending_interceptors_formatter = __commonJS({
       }
       format(pendingInterceptors) {
         const withPrettyHeaders = pendingInterceptors.map(
-          ({ method, path: path9, data: { statusCode }, persist, times, timesInvoked, origin }) => ({
+          ({ method, path: path11, data: { statusCode }, persist, times, timesInvoked, origin }) => ({
             Method: method,
             Origin: origin,
-            Path: path9,
+            Path: path11,
             "Status code": statusCode,
             Persistent: persist ? PERSISTENT : NOT_PERSISTENT,
             Invocations: timesInvoked,
@@ -24146,9 +24146,9 @@ var require_util6 = __commonJS({
         }
       }
     }
-    function validateCookiePath(path9) {
-      for (let i = 0; i < path9.length; ++i) {
-        const code = path9.charCodeAt(i);
+    function validateCookiePath(path11) {
+      for (let i = 0; i < path11.length; ++i) {
+        const code = path11.charCodeAt(i);
         if (code < 32 || // exclude CTLs (0-31)
         code > 126 || // exclude DEL and non-ascii
         code === 59) {
@@ -27068,11 +27068,11 @@ var require_undici = __commonJS({
           if (typeof opts.path !== "string") {
             throw new InvalidArgumentError("invalid opts.path");
           }
-          let path9 = opts.path;
+          let path11 = opts.path;
           if (!opts.path.startsWith("/")) {
-            path9 = `/${path9}`;
+            path11 = `/${path11}`;
           }
-          url = new URL(util.parseOrigin(url).origin + path9);
+          url = new URL(util.parseOrigin(url).origin + path11);
         } else {
           if (!opts) {
             opts = typeof url === "object" ? url : {};
@@ -27908,13 +27908,13 @@ var require_tree2 = __commonJS({
       mime: leaf.info.mime,
       extension: leaf.info.extension
     });
-    var isLeafNode = (tree, path9) => tree && path9.length === 0;
+    var isLeafNode = (tree, path11) => tree && path11.length === 0;
     var merge = (node, tree) => {
       if (node.bytes.length === 0)
         return tree;
-      const [currentByte, ...path9] = node.bytes;
+      const [currentByte, ...path11] = node.bytes;
       const currentTree = tree.bytes[currentByte];
-      if (isLeafNode(currentTree, path9)) {
+      if (isLeafNode(currentTree, path11)) {
         const matchingNode = tree.bytes[currentByte];
         tree.bytes[currentByte] = {
           ...matchingNode,
@@ -27926,9 +27926,9 @@ var require_tree2 = __commonJS({
         return tree;
       }
       if (tree.bytes[currentByte]) {
-        tree.bytes[currentByte] = exports.merge(exports.createNode(node.typename, path9, node.info), tree.bytes[currentByte]);
+        tree.bytes[currentByte] = exports.merge(exports.createNode(node.typename, path11, node.info), tree.bytes[currentByte]);
       } else {
-        tree.bytes[currentByte] = exports.createComplexNode(node.typename, path9, node.info);
+        tree.bytes[currentByte] = exports.createComplexNode(node.typename, path11, node.info);
       }
       return tree;
     };
@@ -27942,7 +27942,7 @@ var require_tree2 = __commonJS({
         bytes: {},
         matches: void 0
       };
-      const [currentKey, ...path9] = bytes;
+      const [currentKey, ...path11] = bytes;
       if (bytes.length === 0) {
         return {
           matches: [
@@ -27954,7 +27954,7 @@ var require_tree2 = __commonJS({
           bytes: {}
         };
       }
-      obj.bytes[currentKey] = exports.createComplexNode(typename, path9, info);
+      obj.bytes[currentKey] = exports.createComplexNode(typename, path11, info);
       return obj;
     };
     exports.createComplexNode = createComplexNode;
@@ -29393,7 +29393,7 @@ var require_dist5 = __commonJS({
     }
     __name(getDefaultStrategy, "getDefaultStrategy");
     var import_node_http = __require("http");
-    var import_node_url = __require("url");
+    var import_node_url3 = __require("url");
     var import_node_util = __require("util");
     var import_undici = require_undici();
     async function makeRequest(url, init) {
@@ -29432,7 +29432,7 @@ var require_dist5 = __commonJS({
         return body;
       } else if (import_node_util.types.isArrayBuffer(body)) {
         return new Uint8Array(body);
-      } else if (body instanceof import_node_url.URLSearchParams) {
+      } else if (body instanceof import_node_url3.URLSearchParams) {
         return body.toString();
       } else if (body instanceof DataView) {
         return new Uint8Array(body.buffer);
@@ -31366,6 +31366,9 @@ var require_dist6 = __commonJS({
 // src/daemon.ts
 var import_discord_rpc = __toESM(require_dist6(), 1);
 import crypto4 from "node:crypto";
+import fs8 from "node:fs";
+import path10 from "node:path";
+import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // src/circuit-breaker.ts
 var DEFAULT_FAIL_THRESHOLD = 3;
@@ -32231,9 +32234,142 @@ var GlobalConfigWatcher = class {
   }
 };
 
+// src/host-config.ts
+import fs3 from "node:fs";
+import os3 from "node:os";
+import path3 from "node:path";
+import { fileURLToPath } from "node:url";
+var DEFAULT_PLUGIN_DIR_NAMES = [
+  "antigravity-discord-presence",
+  "antigravity-discord-rich-presence"
+];
+var DEFAULT_MAX_BYTES = 2 * 1024 * 1024;
+var MAX_CACHE_ENTRIES = 16;
+var PROTOTYPE_KEYS = /* @__PURE__ */ new Set(["__proto__", "constructor", "prototype"]);
+var hostConfigCache = /* @__PURE__ */ new Map();
+function isPlainObject(value) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+function buildCandidateKeys(options) {
+  const primaryDir = options?.pluginDirName !== void 0 ? options.pluginDirName : inferInstalledPluginDirName();
+  const fallbacks = options?.fallbackDirNames ?? DEFAULT_PLUGIN_DIR_NAMES;
+  const candidateKeys = [];
+  const seen = /* @__PURE__ */ new Set();
+  const addKey = (key) => {
+    if (typeof key !== "string" || key.length === 0 || seen.has(key)) {
+      return;
+    }
+    seen.add(key);
+    candidateKeys.push(key);
+  };
+  addKey(primaryDir);
+  for (const fallback of fallbacks) {
+    addKey(fallback);
+  }
+  return candidateKeys;
+}
+function getHostConfigPath(homedir) {
+  const home = homedir ?? os3.homedir();
+  return path3.join(home, ".gemini", "config", "config.json");
+}
+function inferInstalledPluginDirName(modulePath) {
+  let targetPath = modulePath;
+  if (targetPath === void 0) {
+    targetPath = fileURLToPath(import.meta.url);
+  } else if (typeof targetPath !== "string" || targetPath.length === 0) {
+    return void 0;
+  } else if (targetPath.startsWith("file://")) {
+    try {
+      targetPath = fileURLToPath(targetPath);
+    } catch {
+      return void 0;
+    }
+  }
+  const segments = targetPath.split(/[\\/]+/).filter(Boolean);
+  const isWin32 = process.platform === "win32";
+  for (let i = 0; i < segments.length - 2; i++) {
+    const segment = segments[i];
+    const isPluginsDir = isWin32 ? segment.toLowerCase() === "plugins" : segment === "plugins";
+    if (isPluginsDir) {
+      const dirName = segments[i + 1];
+      if (dirName && dirName !== "." && dirName !== "..") {
+        return dirName;
+      }
+    }
+  }
+  return void 0;
+}
+function isPluginEnabledInHostConfig(options) {
+  const candidateKeys = buildCandidateKeys(options);
+  if (candidateKeys.length === 0) {
+    return true;
+  }
+  const configPath = options?.configPath ?? getHostConfigPath();
+  const resolvedPath = path3.resolve(configPath);
+  const maxBytes = typeof options?.maxBytes === "number" && Number.isFinite(options.maxBytes) && options.maxBytes >= 0 ? options.maxBytes : DEFAULT_MAX_BYTES;
+  let st;
+  try {
+    st = fs3.statSync(resolvedPath);
+  } catch {
+    return true;
+  }
+  if (!st.isFile() || st.size > maxBytes) {
+    return true;
+  }
+  const sig = `${st.mtimeMs}:${st.size}:${st.ctimeMs}`;
+  const cacheKey = `${resolvedPath}\0${candidateKeys.join(",")}`;
+  const cached = hostConfigCache.get(cacheKey);
+  if (cached && cached.sig === sig) {
+    hostConfigCache.delete(cacheKey);
+    hostConfigCache.set(cacheKey, cached);
+    return cached.enabled;
+  }
+  let enabled = true;
+  try {
+    let raw = fs3.readFileSync(resolvedPath, "utf8");
+    if (raw.charCodeAt(0) === 65279) {
+      raw = raw.slice(1);
+    }
+    const parsed = JSON.parse(raw);
+    if (isPlainObject(parsed) && isPlainObject(parsed.plugins)) {
+      const plugins = parsed.plugins;
+      for (const key of candidateKeys) {
+        if (PROTOTYPE_KEYS.has(key)) {
+          continue;
+        }
+        if (!Object.prototype.hasOwnProperty.call(plugins, key)) {
+          continue;
+        }
+        const entry = plugins[key];
+        if (!isPlainObject(entry)) {
+          continue;
+        }
+        enabled = entry.enabled !== false;
+        break;
+      }
+    }
+  } catch {
+    return true;
+  }
+  if (hostConfigCache.has(cacheKey)) {
+    hostConfigCache.delete(cacheKey);
+  } else if (hostConfigCache.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = hostConfigCache.keys().next().value;
+    if (oldestKey !== void 0) {
+      hostConfigCache.delete(oldestKey);
+    }
+  }
+  hostConfigCache.set(cacheKey, { sig, enabled });
+  return enabled;
+}
+
 // src/ipc.ts
 import net from "node:net";
-import fs3 from "node:fs";
+import fs4 from "node:fs";
 function getIpcAddress() {
   if (process.env.AGY_IPC_PATH) {
     return process.env.AGY_IPC_PATH;
@@ -32246,6 +32382,7 @@ function getIpcAddress() {
 var IpcServer = class {
   path;
   onMessage;
+  onQuery;
   server = null;
   connections = /* @__PURE__ */ new Set();
   _isListening = false;
@@ -32260,7 +32397,7 @@ var IpcServer = class {
    */
   async start() {
     if (this._isListening) return;
-    if (process.platform !== "win32" && fs3.existsSync(this.path)) {
+    if (process.platform !== "win32" && fs4.existsSync(this.path)) {
       const active = await probeSocketActive(this.path, 50);
       if (active) {
         const err = new Error(`EADDRINUSE: address already in use ${this.path}`);
@@ -32268,7 +32405,7 @@ var IpcServer = class {
         throw err;
       }
       try {
-        fs3.unlinkSync(this.path);
+        fs4.unlinkSync(this.path);
       } catch {
       }
     }
@@ -32283,14 +32420,38 @@ var IpcServer = class {
           for (const line of lines) {
             const trimmed = line.trim();
             if (!trimmed) continue;
+            let parsed;
             try {
-              const payload = JSON.parse(trimmed);
-              if (this.onMessage) {
-                await this.onMessage(payload);
-              }
-              socket.write(JSON.stringify({ ok: true }) + "\n");
+              parsed = JSON.parse(trimmed);
             } catch {
-              socket.write(JSON.stringify({ error: "invalid_json" }) + "\n");
+              if (!socket.destroyed) {
+                socket.write(JSON.stringify({ error: "invalid_json" }) + "\n");
+              }
+              continue;
+            }
+            try {
+              if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && typeof parsed.__query === "string") {
+                const queryName = parsed.__query;
+                if (queryName === "status" && this.onQuery) {
+                  const data = await this.onQuery(parsed);
+                  if (!socket.destroyed) {
+                    socket.write(JSON.stringify({ ok: true, data }) + "\n");
+                  }
+                } else if (!socket.destroyed) {
+                  socket.write(JSON.stringify({ ok: false, error: "unsupported_query" }) + "\n");
+                }
+                continue;
+              }
+              if (this.onMessage) {
+                await this.onMessage(parsed);
+              }
+              if (!socket.destroyed) {
+                socket.write(JSON.stringify({ ok: true }) + "\n");
+              }
+            } catch {
+              if (!socket.destroyed) {
+                socket.write(JSON.stringify({ ok: false, error: "internal_error" }) + "\n");
+              }
             }
           }
         });
@@ -32333,9 +32494,9 @@ var IpcServer = class {
       this.server.close(() => {
         this._isListening = false;
         this.server = null;
-        if (process.platform !== "win32" && fs3.existsSync(this.path)) {
+        if (process.platform !== "win32" && fs4.existsSync(this.path)) {
           try {
-            fs3.unlinkSync(this.path);
+            fs4.unlinkSync(this.path);
           } catch {
           }
         }
@@ -32421,13 +32582,13 @@ function probeSocketActive(socketPath, timeoutMs = 50) {
 }
 
 // src/logger.ts
-import fs4 from "node:fs";
-import os4 from "node:os";
-import path4 from "node:path";
+import fs5 from "node:fs";
+import os5 from "node:os";
+import path5 from "node:path";
 
 // src/sanitizer.ts
-import os3 from "node:os";
-import path3 from "node:path";
+import os4 from "node:os";
+import path4 from "node:path";
 function sanitizeGitUrl(rawUrl) {
   if (!rawUrl || typeof rawUrl !== "string") {
     return void 0;
@@ -32503,7 +32664,7 @@ function escapeRegExp(value) {
 function sanitizeSecretText(text) {
   return scrubSecrets(text, "$1***@");
 }
-function sanitizeHomeDirPaths(text, homeDir = os3.homedir()) {
+function sanitizeHomeDirPaths(text, homeDir = os4.homedir()) {
   if (!text || typeof text !== "string") {
     return "";
   }
@@ -32525,7 +32686,7 @@ function sanitizeHomeDirPaths(text, homeDir = os3.homedir()) {
   const pattern = new RegExp(variants.map(escapeRegExp).join("|"), flags);
   return text.replace(pattern, "<USER_HOME>");
 }
-function sanitizeLogLine(text, homeDir = os3.homedir()) {
+function sanitizeLogLine(text, homeDir = os4.homedir()) {
   if (!text || typeof text !== "string") {
     return "";
   }
@@ -32551,7 +32712,7 @@ function sanitizeCommand(command, privacyMode = false) {
     } else {
       firstToken = trimmed.split(/\s+/)[0];
     }
-    const base = path3.basename(firstToken.replace(/\\/g, "/"));
+    const base = path4.basename(firstToken.replace(/\\/g, "/"));
     return base.replace(/\.(exe|cmd|bat)$/i, "") || firstToken;
   }
   return scrubSecrets(command, "$1");
@@ -32613,7 +32774,7 @@ function isSensitiveFilename(filePath) {
   }
   const normalized = trimmed.replace(/\\/g, "/");
   const lower = normalized.toLowerCase();
-  const base = path3.posix.basename(lower);
+  const base = path4.posix.basename(lower);
   if (!base) {
     return false;
   }
@@ -32675,7 +32836,7 @@ function mapToolToAction(toolName, args, privacy = false) {
       return { sensitive: true };
     }
     return {
-      filename: path3.basename(raw.replace(/\\/g, "/")),
+      filename: path4.basename(raw.replace(/\\/g, "/")),
       sensitive: false
     };
   };
@@ -32799,7 +32960,7 @@ function isEnoent3(err) {
 }
 function bestEffortChmod(targetPath, mode) {
   try {
-    fs4.chmodSync(targetPath, mode);
+    fs5.chmodSync(targetPath, mode);
   } catch {
   }
 }
@@ -32807,9 +32968,9 @@ function resolveDefaultLogFilePath(options) {
   const env = options?.env ?? process.env;
   const raw = env.AGY_DISCORD_LOG_FILE?.trim();
   if (raw && raw.length > 0) {
-    return path4.resolve(raw);
+    return path5.resolve(raw);
   }
-  return path4.join(resolvePluginDataDir(options), "daemon.log");
+  return path5.join(resolvePluginDataDir(options), "daemon.log");
 }
 var DaemonLogger = class {
   logFile;
@@ -32825,10 +32986,10 @@ var DaemonLogger = class {
   lastLogAt = 0;
   constructor(options = {}) {
     const trimmedLogFile = options.logFile?.trim();
-    this.logFile = trimmedLogFile ? path4.resolve(trimmedLogFile) : resolveDefaultLogFilePath();
+    this.logFile = trimmedLogFile ? path5.resolve(trimmedLogFile) : resolveDefaultLogFilePath();
     this.silent = Boolean(options.silent);
     this.maxBytes = typeof options.maxBytes === "number" && Number.isFinite(options.maxBytes) && options.maxBytes > 0 ? Math.trunc(options.maxBytes) : DAEMON_LOG_MAX_BYTES;
-    this.homeDir = options.homeDir ?? os4.homedir();
+    this.homeDir = options.homeDir ?? os5.homedir();
     registerExitFlush(this);
   }
   setSilent(silent) {
@@ -32900,7 +33061,7 @@ var DaemonLogger = class {
     const payloadBytes = Buffer.byteLength(payload, "utf8");
     try {
       const isNewFile = this.prepareAppendSync(payloadBytes);
-      fs4.appendFileSync(this.logFile, payload, { encoding: "utf8", mode: LOG_FILE_MODE });
+      fs5.appendFileSync(this.logFile, payload, { encoding: "utf8", mode: LOG_FILE_MODE });
       if (isNewFile) {
         bestEffortChmod(this.logFile, LOG_FILE_MODE);
       }
@@ -32924,13 +33085,13 @@ var DaemonLogger = class {
         const payloadBytes = Buffer.byteLength(payload, "utf8");
         try {
           const isNewFile = this.prepareAppendSync(payloadBytes);
-          await fs4.promises.appendFile(this.logFile, payload, {
+          await fs5.promises.appendFile(this.logFile, payload, {
             encoding: "utf8",
             mode: LOG_FILE_MODE
           });
           if (isNewFile) {
             try {
-              await fs4.promises.chmod(this.logFile, LOG_FILE_MODE);
+              await fs5.promises.chmod(this.logFile, LOG_FILE_MODE);
             } catch {
             }
           }
@@ -32959,9 +33120,9 @@ var DaemonLogger = class {
     }
   }
   ensureSafeTargetSync() {
-    const dir = path4.dirname(this.logFile);
+    const dir = path5.dirname(this.logFile);
     assertNoSymlinkInChainSync(dir, { expectDir: true });
-    fs4.mkdirSync(dir, { recursive: true });
+    fs5.mkdirSync(dir, { recursive: true });
     assertNoSymlinkInChainSync(dir, { expectDir: true });
     assertNoSymlinkInChainSync(this.logFile, { expectDir: false });
   }
@@ -32970,7 +33131,7 @@ var DaemonLogger = class {
       return;
     }
     try {
-      const stats = fs4.lstatSync(this.logFile);
+      const stats = fs5.lstatSync(this.logFile);
       if (!stats.isSymbolicLink() && stats.isFile()) {
         this.logBytes = stats.size;
       }
@@ -32986,7 +33147,7 @@ var DaemonLogger = class {
     const backupFile = `${this.logFile}.1`;
     let currentStats;
     try {
-      currentStats = fs4.lstatSync(this.logFile);
+      currentStats = fs5.lstatSync(this.logFile);
     } catch (err) {
       if (isEnoent3(err)) {
         this.logBytes = 0;
@@ -32998,7 +33159,7 @@ var DaemonLogger = class {
       throw new Error(`Refusing rotation for non-regular/symlink logFile: ${this.logFile}`);
     }
     try {
-      const backupStats = fs4.lstatSync(backupFile);
+      const backupStats = fs5.lstatSync(backupFile);
       if (backupStats.isSymbolicLink() || !backupStats.isFile()) {
         throw new Error(`Refusing rotation onto non-regular/symlink backup: ${backupFile}`);
       }
@@ -33011,30 +33172,30 @@ var DaemonLogger = class {
     assertNoSymlinkInChainSync(backupFile, { expectDir: false });
     let rotatedViaCopy = false;
     try {
-      fs4.renameSync(this.logFile, backupFile);
+      fs5.renameSync(this.logFile, backupFile);
     } catch {
       try {
         assertNoSymlinkInChainSync(backupFile, { expectDir: false });
         try {
-          fs4.unlinkSync(backupFile);
+          fs5.unlinkSync(backupFile);
         } catch (unlinkErr) {
           if (!isEnoent3(unlinkErr)) {
             throw unlinkErr;
           }
         }
-        fs4.renameSync(this.logFile, backupFile);
+        fs5.renameSync(this.logFile, backupFile);
       } catch {
         assertNoSymlinkInChainSync(backupFile, { expectDir: false });
-        fs4.copyFileSync(this.logFile, backupFile);
+        fs5.copyFileSync(this.logFile, backupFile);
         bestEffortChmod(backupFile, LOG_FILE_MODE);
-        fs4.writeFileSync(this.logFile, "", { mode: LOG_FILE_MODE });
+        fs5.writeFileSync(this.logFile, "", { mode: LOG_FILE_MODE });
         bestEffortChmod(this.logFile, LOG_FILE_MODE);
         rotatedViaCopy = true;
       }
     }
     bestEffortChmod(backupFile, LOG_FILE_MODE);
     if (!rotatedViaCopy) {
-      fs4.writeFileSync(this.logFile, "", { mode: LOG_FILE_MODE });
+      fs5.writeFileSync(this.logFile, "", { mode: LOG_FILE_MODE });
       bestEffortChmod(this.logFile, LOG_FILE_MODE);
     }
     this.logBytes = 0;
@@ -33043,8 +33204,8 @@ var DaemonLogger = class {
 
 // src/pid-lock.ts
 import crypto3 from "node:crypto";
-import fs5 from "node:fs";
-import path5 from "node:path";
+import fs6 from "node:fs";
+import path6 from "node:path";
 var DEFAULT_LOCK_FILE_MODE = 384;
 var DEFAULT_RECHECK_DELAY_MS = 80;
 var MAX_RECHECK_DELAY_MS = 5e3;
@@ -33065,7 +33226,7 @@ function isSecurityFsError(err) {
 function readExistingLockPayload(pidFile) {
   let raw;
   try {
-    raw = fs5.readFileSync(pidFile, "utf8");
+    raw = fs6.readFileSync(pidFile, "utf8");
   } catch {
     return null;
   }
@@ -33100,9 +33261,9 @@ function resolveDefaultPidFilePath(options) {
   const env = options?.env ?? process.env;
   const raw = env.AGY_DISCORD_PID_FILE?.trim();
   if (raw && raw.length > 0) {
-    return path5.resolve(raw);
+    return path6.resolve(raw);
   }
-  return path5.join(resolvePluginDataDir(options), "daemon.pid");
+  return path6.join(resolvePluginDataDir(options), "daemon.pid");
 }
 function isPidAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) {
@@ -33120,7 +33281,7 @@ var PidLockManager = class {
   ownerToken;
   processNamePattern;
   constructor(options) {
-    this.pidFile = path5.resolve(options.pidFile);
+    this.pidFile = path6.resolve(options.pidFile);
     this.ownerToken = options.ownerToken ?? crypto3.randomBytes(16).toString("hex");
     this.processNamePattern = options.processNamePattern;
   }
@@ -33186,7 +33347,7 @@ var PidLockManager = class {
   releaseOwnership() {
     let stats;
     try {
-      stats = fs5.lstatSync(this.pidFile);
+      stats = fs6.lstatSync(this.pidFile);
     } catch {
       return;
     }
@@ -33195,14 +33356,14 @@ var PidLockManager = class {
     }
     let raw;
     try {
-      raw = fs5.readFileSync(this.pidFile, "utf8");
+      raw = fs6.readFileSync(this.pidFile, "utf8");
     } catch {
       return;
     }
     try {
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === "object" && parsed.token === this.ownerToken) {
-        fs5.unlinkSync(this.pidFile);
+        fs6.unlinkSync(this.pidFile);
       }
     } catch {
     }
@@ -33245,7 +33406,7 @@ function registerDaemonShutdownSignals(onShutdown, proc = process) {
 }
 
 // src/state.ts
-import path8 from "node:path";
+import path9 from "node:path";
 
 // src/types.ts
 function decodeInitialPayload(raw) {
@@ -33266,7 +33427,7 @@ function decodeInitialPayload(raw) {
 
 // src/git.ts
 import { execFile } from "node:child_process";
-import path6 from "node:path";
+import path7 from "node:path";
 var HARDENED_GIT_FLAGS = [
   "-c",
   "protocol.ext.allow=never",
@@ -33390,7 +33551,7 @@ async function getGitInfoWithMeta(dirPath, options) {
     }
     if (!info.repoName && topLevelRaw) {
       const normalized = topLevelRaw.replace(/\\/g, "/");
-      const base = path6.basename(normalized);
+      const base = path7.basename(normalized);
       if (base) {
         info.repoName = base;
       }
@@ -33433,8 +33594,8 @@ function buildBranchUrl(remoteUrl, branch, hasUpstream) {
 }
 
 // src/techstack.ts
-import fs6 from "node:fs";
-import path7 from "node:path";
+import fs7 from "node:fs";
+import path8 from "node:path";
 var TECH_STACK_DEFINITIONS = [
   { assetKey: "typescript", label: "TypeScript", extensions: [".ts", ".tsx", ".mts", ".cts"] },
   { assetKey: "javascript", label: "JavaScript", extensions: [".js", ".jsx", ".mjs", ".cjs"] },
@@ -33534,7 +33695,7 @@ function detectTechStackFromFilePath(filePath) {
   if (!trimmed || isSensitiveFilename(trimmed)) {
     return void 0;
   }
-  const base = path7.posix.basename(trimmed.replace(/\\/g, "/")).toLowerCase();
+  const base = path8.posix.basename(trimmed.replace(/\\/g, "/")).toLowerCase();
   if (!base) {
     return void 0;
   }
@@ -33547,7 +33708,7 @@ function detectTechStackFromFilePath(filePath) {
       return rule.info;
     }
   }
-  const ext = path7.posix.extname(base);
+  const ext = path8.posix.extname(base);
   if (!ext) {
     return void 0;
   }
@@ -33563,7 +33724,7 @@ function detectWorkspaceTechStack(cwd) {
   }
   try {
     for (const [manifest, assetKey] of WORKSPACE_MANIFESTS) {
-      if (fs6.existsSync(path7.join(trimmed, manifest))) {
+      if (fs7.existsSync(path8.join(trimmed, manifest))) {
         return STACK_BY_KEY.get(assetKey);
       }
     }
@@ -33586,7 +33747,7 @@ function shouldUseTechStackIcons(config, profile) {
 // src/state.ts
 var DEFAULT_WORKSPACE_KEY = "__default__";
 function normalizeWorkspaceKey(cwd) {
-  const resolved = path8.resolve(cwd);
+  const resolved = path9.resolve(cwd);
   return process.platform === "win32" ? resolved.toLowerCase() : resolved;
 }
 var STATUS_PRIORITY = {
@@ -33779,7 +33940,7 @@ var PresenceStateMachine = class {
           webhookUrl: effectiveConfig.webhookUrl
         };
         if (privacyProfile !== "stealth") {
-          summary.repoName = ws.gitInfo?.repoName || (ws.cwd ? path8.basename(ws.cwd) : void 0);
+          summary.repoName = ws.gitInfo?.repoName || (ws.cwd ? path9.basename(ws.cwd) : void 0);
           summary.branch = ws.gitInfo?.branch;
           summary.repoUrl = this.resolveRepoButtonUrl(ws, effectiveConfig)?.url;
         }
@@ -33844,7 +34005,7 @@ var PresenceStateMachine = class {
     let resolvedCwd;
     let targetWorkspaceKey;
     if (trimmedCwd) {
-      resolvedCwd = path8.resolve(trimmedCwd);
+      resolvedCwd = path9.resolve(trimmedCwd);
       targetWorkspaceKey = normalizeWorkspaceKey(resolvedCwd);
     } else if (session) {
       targetWorkspaceKey = session.workspaceKey;
@@ -34095,6 +34256,59 @@ var PresenceStateMachine = class {
     };
   }
   /**
+   * Returns the effective global/env webhook URL while strictly ignoring workspace overrides.
+   */
+  getEffectiveWebhookUrl() {
+    return (this.envOverrides.webhookUrl ?? this.baseConfig.webhookUrl)?.trim() || void 0;
+  }
+  /**
+   * Returns a sanitized snapshot of current presence state for IPC status queries.
+   * Never exposes raw filesystem paths or webhook URLs, and omits activeWorkspaceName under stealth.
+   */
+  getStatusSnapshot() {
+    const now = this.now();
+    this.pruneStaleSubagents(now);
+    let activeWorkspaces = 0;
+    for (const workspace of this.workspaces.values()) {
+      if (this.getWorkspaceStatus(workspace.key) !== "STOPPED" /* STOPPED */) {
+        activeWorkspaces++;
+      }
+    }
+    const activeSubagents = this.countActiveSubagents();
+    const winning = this.getWinningWorkspace();
+    if (!winning) {
+      return {
+        status: "STOPPED" /* STOPPED */,
+        activeWorkspaces,
+        activeSubagents,
+        effectivePrivacyProfile: resolveEffectivePrivacyProfile(this.config)
+      };
+    }
+    const effectiveConfig = this.getEffectiveConfig(winning.workspace, now);
+    const effectivePrivacyProfile = resolveEffectivePrivacyProfile(effectiveConfig);
+    const activity = this.buildActivity(winning);
+    const snapshot = {
+      status: winning.status,
+      activeWorkspaces,
+      activeSubagents,
+      effectivePrivacyProfile
+    };
+    if (effectivePrivacyProfile !== "stealth" && winning.workspace.key !== DEFAULT_WORKSPACE_KEY) {
+      const rawName = winning.workspace.gitInfo?.repoName || (winning.workspace.cwd ? path9.basename(winning.workspace.cwd) : void 0);
+      const sanitizedName = rawName ? truncateRpcText(rawName, 128) : void 0;
+      if (sanitizedName) {
+        snapshot.activeWorkspaceName = sanitizedName;
+      }
+    }
+    if (activity?.details) {
+      snapshot.currentDetails = activity.details;
+    }
+    if (activity?.state) {
+      snapshot.currentState = activity.state;
+    }
+    return snapshot;
+  }
+  /**
    * Returns the effective idleTimeoutSeconds for the currently winning workspace,
    * falling back to the daemon/base config idleTimeoutSeconds.
    */
@@ -34194,7 +34408,7 @@ var PresenceStateMachine = class {
    * Truncates output to Discord's 128 character limit.
    */
   formatState(workspace, status) {
-    const repoName = workspace.gitInfo?.repoName || (workspace.cwd ? path8.basename(workspace.cwd) : void 0);
+    const repoName = workspace.gitInfo?.repoName || (workspace.cwd ? path9.basename(workspace.cwd) : void 0);
     const branch = workspace.gitInfo?.branch;
     let rawState;
     if (status === "IDLE" /* IDLE */) {
@@ -34478,8 +34692,8 @@ function classifyHttpFailureReason(statusCode) {
   }
   return "http_error";
 }
-async function sendTaskCompletedWebhookDetailed(summary, options) {
-  const validatedUrl = validateDiscordWebhookUrl(summary.webhookUrl);
+async function postDiscordWebhookPayload(rawUrl, payload, options) {
+  const validatedUrl = validateDiscordWebhookUrl(rawUrl);
   if (!validatedUrl) {
     return { ok: false, reason: "invalid_url" };
   }
@@ -34489,7 +34703,6 @@ async function sendTaskCompletedWebhookDetailed(summary, options) {
   }
   const rawTimeout = options?.timeoutMs;
   const timeoutMs = typeof rawTimeout === "number" && Number.isFinite(rawTimeout) && rawTimeout > 0 ? rawTimeout : DEFAULT_WEBHOOK_TIMEOUT_MS;
-  const payload = buildWebhookPayload(summary);
   const controller = new AbortController();
   let timedOut = false;
   const timer = setTimeout(() => {
@@ -34524,9 +34737,14 @@ async function sendTaskCompletedWebhookDetailed(summary, options) {
     clearTimeout(timer);
   }
 }
+async function sendTaskCompletedWebhookDetailed(summary, options) {
+  return postDiscordWebhookPayload(summary.webhookUrl, buildWebhookPayload(summary), options);
+}
 
 // src/daemon.ts
 var MAX_WEBHOOK_BREAKERS = 16;
+var DEFAULT_FALLBACK_VERSION = "1.6.0";
+var MAX_VERSION_WALK_DEPTH = 5;
 var DaemonAlreadyRunningError = class extends Error {
   existingPid;
   constructor(existingPid, message) {
@@ -34538,6 +34756,46 @@ var DaemonAlreadyRunningError = class extends Error {
     Object.setPrototypeOf(this, new.target.prototype);
   }
 };
+var PluginDisabledError = class extends Error {
+  constructor(message = "Plugin is disabled in host config") {
+    super(message);
+    this.name = "PluginDisabledError";
+    Object.setPrototypeOf(this, new.target.prototype);
+  }
+};
+function resolvePackageVersion(startDir) {
+  let currentDir;
+  if (startDir === void 0) {
+    currentDir = path10.dirname(fileURLToPath2(import.meta.url));
+  } else if (startDir.startsWith("file://")) {
+    try {
+      currentDir = path10.dirname(fileURLToPath2(startDir));
+    } catch {
+      return DEFAULT_FALLBACK_VERSION;
+    }
+  } else {
+    currentDir = path10.resolve(startDir);
+  }
+  for (let depth = 0; depth <= MAX_VERSION_WALK_DEPTH; depth++) {
+    const candidate = path10.join(currentDir, "package.json");
+    try {
+      const parsed = JSON.parse(fs8.readFileSync(candidate, "utf8"));
+      if (parsed && typeof parsed === "object" && typeof parsed.version === "string") {
+        const version = parsed.version.trim();
+        if (version.length > 0) {
+          return version;
+        }
+      }
+    } catch {
+    }
+    const parentDir = path10.dirname(currentDir);
+    if (parentDir === currentDir) {
+      break;
+    }
+    currentDir = parentDir;
+  }
+  return DEFAULT_FALLBACK_VERSION;
+}
 var RpcDaemon = class {
   config;
   stateMachine;
@@ -34557,10 +34815,19 @@ var RpcDaemon = class {
   pidLock;
   globalConfigPath;
   enableGlobalConfigWatch;
+  sidecarMode;
+  enableHostConfigCheck;
+  hostConfigPath;
+  hostConfigPollMs;
+  pluginDirName;
+  onHostDisabledExit;
+  version;
   envOverrides;
   webhookBreakers = /* @__PURE__ */ new Map();
   rpcClient;
   globalConfigWatcher = null;
+  hostConfigPollTimer = null;
+  startedAt = Date.now();
   ownsPidLock = false;
   isBooting = false;
   liveIpcConversationsDuringBoot = null;
@@ -34588,6 +34855,13 @@ var RpcDaemon = class {
     this.hasConfiguredLogger = Boolean(options.logger || trimmedLogFile);
     this.globalConfigPath = options.globalConfigPath ?? getGlobalConfigPath();
     this.enableGlobalConfigWatch = Boolean(options.enableGlobalConfigWatch);
+    this.sidecarMode = Boolean(options.sidecarMode);
+    this.enableHostConfigCheck = Boolean(options.enableHostConfigCheck);
+    this.hostConfigPath = options.hostConfigPath;
+    this.hostConfigPollMs = options.hostConfigPollMs ?? 5e3;
+    this.pluginDirName = options.pluginDirName;
+    this.onHostDisabledExit = options.onHostDisabledExit;
+    this.version = options.version ?? resolvePackageVersion();
     const trimmedPidFile = options.pidFile?.trim();
     this.pidLock = trimmedPidFile ? new PidLockManager({ pidFile: trimmedPidFile }) : null;
     const initialLogEnabled = this.envOverrides.logEnabled ?? options.globalConfig?.logEnabled ?? config.logEnabled ?? DEFAULT_CONFIG.logEnabled ?? true;
@@ -34623,6 +34897,24 @@ var RpcDaemon = class {
   }
   get isConnected() {
     return this._isConnected;
+  }
+  /**
+   * Returns a sanitized snapshot of daemon runtime metadata and presence state
+   * suitable for IPC `__query: "status"` responses.
+   */
+  getStatusSnapshot() {
+    return {
+      ...this.stateMachine.getStatusSnapshot(),
+      version: this.version,
+      pid: process.pid,
+      uptimeSeconds: Math.max(0, Math.floor((Date.now() - this.startedAt) / 1e3)),
+      sidecarMode: this.sidecarMode,
+      discordConnected: this._isConnected,
+      reconnectAttempt: this.reconnectAttempt,
+      ipcPath: this.ipcServer.path,
+      logEnabled: !this.logger.isSilent(),
+      webhookConfigured: Boolean(this.stateMachine.getEffectiveWebhookUrl())
+    };
   }
   createNewClient() {
     if (this.clientFactory) {
@@ -34863,6 +35155,7 @@ var RpcDaemon = class {
         });
       }
     };
+    this.ipcServer.onQuery = () => this.getStatusSnapshot();
     if (!this.pidLock) {
       await this.ipcServer.start();
       return;
@@ -34954,6 +35247,42 @@ var RpcDaemon = class {
       this.globalConfigWatcher = null;
     }
   }
+  startHostConfigWatcher() {
+    if (!this.enableHostConfigCheck || !Number.isFinite(this.hostConfigPollMs) || this.hostConfigPollMs <= 0 || this.isStopping) {
+      return;
+    }
+    this.stopHostConfigWatcher();
+    this.hostConfigPollTimer = setInterval(() => {
+      if (this.isStopping) {
+        this.stopHostConfigWatcher();
+        return;
+      }
+      if (!isPluginEnabledInHostConfig({
+        configPath: this.hostConfigPath,
+        pluginDirName: this.pluginDirName
+      })) {
+        this.stopHostConfigWatcher();
+        this.logger.warn("Plugin disabled in host config; clearing presence and shutting down");
+        void (async () => {
+          try {
+            await this.stop();
+          } catch {
+          }
+          try {
+            this.onHostDisabledExit?.();
+          } catch {
+          }
+        })();
+      }
+    }, this.hostConfigPollMs);
+    this.hostConfigPollTimer.unref();
+  }
+  stopHostConfigWatcher() {
+    if (this.hostConfigPollTimer) {
+      clearInterval(this.hostConfigPollTimer);
+      this.hostConfigPollTimer = null;
+    }
+  }
   enqueueHookTask(task) {
     const run = this.hookChain.then(task, task);
     this.hookChain = run.then(
@@ -34966,6 +35295,7 @@ var RpcDaemon = class {
    * Starts the IPC server and connects to Discord RPC.
    */
   async start() {
+    this.startedAt = Date.now();
     this.isStopping = false;
     this.ownsPidLock = false;
     this.isBooting = true;
@@ -34973,6 +35303,15 @@ var RpcDaemon = class {
     delete process.env.AGY_INITIAL_PAYLOAD;
     const initialPayload = decodeInitialPayload(rawInitialPayload);
     try {
+      if (this.enableHostConfigCheck && !isPluginEnabledInHostConfig({
+        configPath: this.hostConfigPath,
+        pluginDirName: this.pluginDirName
+      })) {
+        this.logger.info("[boot] Plugin disabled in host config; exiting cleanly");
+        await this.logger.flushAsync();
+        this.logger.flush();
+        throw new PluginDisabledError();
+      }
       this.liveIpcConversationsDuringBoot = /* @__PURE__ */ new Set();
       try {
         await this.claimLockAndBindIpc(initialPayload);
@@ -35019,6 +35358,7 @@ var RpcDaemon = class {
         }
       }
       this.startGlobalConfigWatcher();
+      this.startHostConfigWatcher();
     } finally {
       this.isBooting = false;
     }
@@ -35033,6 +35373,7 @@ var RpcDaemon = class {
       this.logger.info("Stopping RPC daemon");
     }
     this.stopGlobalConfigWatcher();
+    this.stopHostConfigWatcher();
     this.clearWatchdogTimer();
     this.clearReconnectTimer();
     this.clearIdleTimer();
@@ -35204,6 +35545,14 @@ var RpcDaemon = class {
     this.watchdogTimer = setTimeout(async () => {
       this.watchdogTimer = null;
       if (this.isStopping) return;
+      if (this.sidecarMode) {
+        const currentStatus = this.stateMachine.getCurrentStatus();
+        if (currentStatus === "IDLE" /* IDLE */ || currentStatus === "STOPPED" /* STOPPED */) {
+          this.logger.info("Inactivity watchdog triggered in sidecar mode; clearing presence");
+          this.schedulePresenceUpdate(null);
+        }
+        return;
+      }
       this.logger.info("Inactivity watchdog triggered; shutting down daemon");
       try {
         await this.stop();
@@ -35280,24 +35629,28 @@ var RpcDaemon = class {
     this.subagentReaperTimer.unref();
   }
 };
-var isDirectRun = Boolean(
-  process.argv[1] && (process.argv[1].endsWith("daemon.js") || process.argv[1].endsWith("daemon.ts")) && !process.argv[1].includes("test")
-);
-if (isDirectRun) {
+async function runStandaloneDaemon(options) {
+  const argv = options?.argv ?? process.argv;
+  const env = options?.env ?? process.env;
+  const sidecarMode = Boolean(options?.sidecarMode || argv.includes("--sidecar"));
+  const enableHostConfigCheck = env.AGY_DISABLE_HOST_CONFIG_CHECK !== "1";
   const globalConfigPath = getGlobalConfigPath();
-  const loaded = loadDaemonConfig({ env: process.env, globalConfigPath });
-  const pidFile = resolveDefaultPidFilePath({ env: process.env });
-  const logFile = resolveDefaultLogFilePath({ env: process.env });
+  const loaded = loadDaemonConfig({ env, globalConfigPath });
+  const pidFile = resolveDefaultPidFilePath({ env });
+  const logFile = resolveDefaultLogFilePath({ env });
   const daemon = new RpcDaemon(loaded.config, {
     watchdogMs: loaded.watchdogMs,
     subagentTtlMs: loaded.subagentTtlMs,
-    env: process.env,
+    env,
     globalConfig: loaded.globalConfig,
     pidFile,
     logFile,
     globalConfigPath,
     enableGlobalConfigWatch: true,
-    onWatchdogExit: () => process.exit(0)
+    sidecarMode,
+    enableHostConfigCheck,
+    onWatchdogExit: () => process.exit(0),
+    onHostDisabledExit: () => process.exit(0)
   });
   let disposeSignals = () => {
   };
@@ -35310,19 +35663,30 @@ if (isDirectRun) {
     process.exit(0);
   };
   disposeSignals = registerDaemonShutdownSignals(shutdown);
-  daemon.start().catch((err) => {
+  try {
+    await daemon.start();
+  } catch (err) {
     disposeSignals();
-    if (err instanceof DaemonAlreadyRunningError) {
+    if (err instanceof DaemonAlreadyRunningError || err instanceof PluginDisabledError) {
       process.exit(0);
       return;
     }
     console.error("Failed to start RPC daemon:", err);
     process.exit(1);
-  });
+  }
+}
+var isDirectRun = Boolean(
+  process.argv[1] && (process.argv[1].endsWith("daemon.js") || process.argv[1].endsWith("daemon.ts")) && !process.argv[1].includes("test")
+);
+if (isDirectRun) {
+  void runStandaloneDaemon();
 }
 export {
   DaemonAlreadyRunningError,
-  RpcDaemon
+  PluginDisabledError,
+  RpcDaemon,
+  resolvePackageVersion,
+  runStandaloneDaemon
 };
 /*! Bundled license information:
 

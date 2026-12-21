@@ -1,4 +1,7 @@
 import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { Client } from "@xhayper/discord-rpc";
 import { CircuitBreaker } from "./circuit-breaker.js";
 import {
@@ -8,6 +11,7 @@ import {
     parseConfigOverridesFromEnv,
     toPluginOverrides
 } from "./config.js";
+import { isPluginEnabledInHostConfig } from "./host-config.js";
 import { IpcServer, probeSocketActive, sendIpcMessage } from "./ipc.js";
 import { DaemonLogger, resolveDefaultLogFilePath } from "./logger.js";
 import {
@@ -21,6 +25,7 @@ import {
     PresenceStatus,
     decodeInitialPayload,
     type CompletedTurnSummary,
+    type DaemonStatusSnapshot,
     type HookPayload,
     type PresenceActivity,
     type PluginConfig
@@ -28,6 +33,8 @@ import {
 import { sendTaskCompletedWebhookDetailed } from "./webhook.js";
 
 const MAX_WEBHOOK_BREAKERS = 16;
+const DEFAULT_FALLBACK_VERSION = "1.6.0";
+const MAX_VERSION_WALK_DEPTH = 5;
 
 /**
  * Thrown by `RpcDaemon.start()` when another live daemon already owns the PID lock or IPC socket.
@@ -46,6 +53,62 @@ export class DaemonAlreadyRunningError extends Error {
         this.existingPid = existingPid;
         Object.setPrototypeOf(this, new.target.prototype);
     }
+}
+
+/**
+ * Thrown by `RpcDaemon.start()` when host Antigravity config explicitly disables the plugin.
+ */
+export class PluginDisabledError extends Error {
+    constructor(message: string = "Plugin is disabled in host config") {
+        super(message);
+        this.name = "PluginDisabledError";
+        Object.setPrototypeOf(this, new.target.prototype);
+    }
+}
+
+/**
+ * Walks up from `startDir` (or `import.meta.url`) looking for the nearest `package.json#version`,
+ * falling back to `"1.6.0"` if none is found within 5 parent directories.
+ */
+export function resolvePackageVersion(startDir?: string): string {
+    let currentDir: string;
+    if (startDir === undefined) {
+        currentDir = path.dirname(fileURLToPath(import.meta.url));
+    } else if (startDir.startsWith("file://")) {
+        try {
+            currentDir = path.dirname(fileURLToPath(startDir));
+        } catch {
+            return DEFAULT_FALLBACK_VERSION;
+        }
+    } else {
+        currentDir = path.resolve(startDir);
+    }
+
+    for (let depth = 0; depth <= MAX_VERSION_WALK_DEPTH; depth++) {
+        const candidate = path.join(currentDir, "package.json");
+        try {
+            const parsed = JSON.parse(fs.readFileSync(candidate, "utf8")) as unknown;
+            if (
+                parsed &&
+                typeof parsed === "object" &&
+                typeof (parsed as { version?: unknown }).version === "string"
+            ) {
+                const version = (parsed as { version: string }).version.trim();
+                if (version.length > 0) {
+                    return version;
+                }
+            }
+        } catch {
+            // Keep walking upward until the root or depth limit is reached
+        }
+        const parentDir = path.dirname(currentDir);
+        if (parentDir === currentDir) {
+            break;
+        }
+        currentDir = parentDir;
+    }
+
+    return DEFAULT_FALLBACK_VERSION;
 }
 
 export interface DaemonOptions {
@@ -69,6 +132,13 @@ export interface DaemonOptions {
     logger?: DaemonLogger;
     globalConfigPath?: string;
     enableGlobalConfigWatch?: boolean;
+    sidecarMode?: boolean;
+    enableHostConfigCheck?: boolean;
+    hostConfigPath?: string;
+    hostConfigPollMs?: number;
+    pluginDirName?: string;
+    onHostDisabledExit?: () => void;
+    version?: string;
 }
 
 /**
@@ -99,11 +169,20 @@ export class RpcDaemon {
     private readonly pidLock: PidLockManager | null;
     private readonly globalConfigPath: string;
     private readonly enableGlobalConfigWatch: boolean;
+    private readonly sidecarMode: boolean;
+    private readonly enableHostConfigCheck: boolean;
+    private readonly hostConfigPath?: string;
+    private readonly hostConfigPollMs: number;
+    private readonly pluginDirName?: string;
+    private readonly onHostDisabledExit?: () => void;
+    private readonly version: string;
     private readonly envOverrides: Partial<PluginConfig>;
     private readonly webhookBreakers = new Map<string, CircuitBreaker>();
 
     private rpcClient: Client;
     private globalConfigWatcher: GlobalConfigWatcher | null = null;
+    private hostConfigPollTimer: NodeJS.Timeout | null = null;
+    private startedAt = Date.now();
     private ownsPidLock = false;
     private isBooting = false;
     private liveIpcConversationsDuringBoot: Set<string> | null = null;
@@ -137,6 +216,13 @@ export class RpcDaemon {
         this.hasConfiguredLogger = Boolean(options.logger || trimmedLogFile);
         this.globalConfigPath = options.globalConfigPath ?? getGlobalConfigPath();
         this.enableGlobalConfigWatch = Boolean(options.enableGlobalConfigWatch);
+        this.sidecarMode = Boolean(options.sidecarMode);
+        this.enableHostConfigCheck = Boolean(options.enableHostConfigCheck);
+        this.hostConfigPath = options.hostConfigPath;
+        this.hostConfigPollMs = options.hostConfigPollMs ?? 5000;
+        this.pluginDirName = options.pluginDirName;
+        this.onHostDisabledExit = options.onHostDisabledExit;
+        this.version = options.version ?? resolvePackageVersion();
 
         const trimmedPidFile = options.pidFile?.trim();
         this.pidLock = trimmedPidFile ? new PidLockManager({ pidFile: trimmedPidFile }) : null;
@@ -186,6 +272,25 @@ export class RpcDaemon {
 
     public get isConnected(): boolean {
         return this._isConnected;
+    }
+
+    /**
+     * Returns a sanitized snapshot of daemon runtime metadata and presence state
+     * suitable for IPC `__query: "status"` responses.
+     */
+    public getStatusSnapshot(): DaemonStatusSnapshot {
+        return {
+            ...this.stateMachine.getStatusSnapshot(),
+            version: this.version,
+            pid: process.pid,
+            uptimeSeconds: Math.max(0, Math.floor((Date.now() - this.startedAt) / 1000)),
+            sidecarMode: this.sidecarMode,
+            discordConnected: this._isConnected,
+            reconnectAttempt: this.reconnectAttempt,
+            ipcPath: this.ipcServer.path,
+            logEnabled: !this.logger.isSilent(),
+            webhookConfigured: Boolean(this.stateMachine.getEffectiveWebhookUrl())
+        };
     }
 
     private createNewClient(): Client {
@@ -470,6 +575,7 @@ export class RpcDaemon {
                 });
             }
         };
+        this.ipcServer.onQuery = () => this.getStatusSnapshot() as unknown as Record<string, unknown>;
 
         if (!this.pidLock) {
             await this.ipcServer.start();
@@ -575,6 +681,53 @@ export class RpcDaemon {
         }
     }
 
+    private startHostConfigWatcher(): void {
+        if (
+            !this.enableHostConfigCheck ||
+            !Number.isFinite(this.hostConfigPollMs) ||
+            this.hostConfigPollMs <= 0 ||
+            this.isStopping
+        ) {
+            return;
+        }
+        this.stopHostConfigWatcher();
+        this.hostConfigPollTimer = setInterval(() => {
+            if (this.isStopping) {
+                this.stopHostConfigWatcher();
+                return;
+            }
+            if (
+                !isPluginEnabledInHostConfig({
+                    configPath: this.hostConfigPath,
+                    pluginDirName: this.pluginDirName
+                })
+            ) {
+                this.stopHostConfigWatcher();
+                this.logger.warn("Plugin disabled in host config; clearing presence and shutting down");
+                void (async () => {
+                    try {
+                        await this.stop();
+                    } catch {
+                        // ignore
+                    }
+                    try {
+                        this.onHostDisabledExit?.();
+                    } catch {
+                        // ignore
+                    }
+                })();
+            }
+        }, this.hostConfigPollMs);
+        this.hostConfigPollTimer.unref();
+    }
+
+    private stopHostConfigWatcher(): void {
+        if (this.hostConfigPollTimer) {
+            clearInterval(this.hostConfigPollTimer);
+            this.hostConfigPollTimer = null;
+        }
+    }
+
     private enqueueHookTask<T>(task: () => Promise<T>): Promise<T> {
         const run = this.hookChain.then(task, task);
         this.hookChain = run.then(
@@ -588,6 +741,7 @@ export class RpcDaemon {
      * Starts the IPC server and connects to Discord RPC.
      */
     public async start(): Promise<void> {
+        this.startedAt = Date.now();
         this.isStopping = false;
         this.ownsPidLock = false;
         this.isBooting = true;
@@ -597,6 +751,19 @@ export class RpcDaemon {
         const initialPayload = decodeInitialPayload(rawInitialPayload);
 
         try {
+            if (
+                this.enableHostConfigCheck &&
+                !isPluginEnabledInHostConfig({
+                    configPath: this.hostConfigPath,
+                    pluginDirName: this.pluginDirName
+                })
+            ) {
+                this.logger.info("[boot] Plugin disabled in host config; exiting cleanly");
+                await this.logger.flushAsync();
+                this.logger.flush();
+                throw new PluginDisabledError();
+            }
+
             this.liveIpcConversationsDuringBoot = new Set<string>();
             try {
                 await this.claimLockAndBindIpc(initialPayload);
@@ -656,6 +823,7 @@ export class RpcDaemon {
             }
 
             this.startGlobalConfigWatcher();
+            this.startHostConfigWatcher();
         } finally {
             this.isBooting = false;
         }
@@ -671,6 +839,7 @@ export class RpcDaemon {
             this.logger.info("Stopping RPC daemon");
         }
         this.stopGlobalConfigWatcher();
+        this.stopHostConfigWatcher();
         this.clearWatchdogTimer();
         this.clearReconnectTimer();
         this.clearIdleTimer();
@@ -866,6 +1035,17 @@ export class RpcDaemon {
         this.watchdogTimer = setTimeout(async () => {
             this.watchdogTimer = null;
             if (this.isStopping) return;
+            if (this.sidecarMode) {
+                const currentStatus = this.stateMachine.getCurrentStatus();
+                if (
+                    currentStatus === PresenceStatus.IDLE ||
+                    currentStatus === PresenceStatus.STOPPED
+                ) {
+                    this.logger.info("Inactivity watchdog triggered in sidecar mode; clearing presence");
+                    this.schedulePresenceUpdate(null);
+                }
+                return;
+            }
             this.logger.info("Inactivity watchdog triggered; shutting down daemon");
             try {
                 await this.stop();
@@ -957,29 +1137,38 @@ export class RpcDaemon {
     }
 }
 
-// Standalone entry execution support when launched directly
-const isDirectRun = Boolean(
-    process.argv[1] &&
-    (process.argv[1].endsWith("daemon.js") || process.argv[1].endsWith("daemon.ts")) &&
-    !process.argv[1].includes("test")
-);
+/**
+ * Runs the standalone RPC daemon with PID lock, global config watching, host toggle awareness,
+ * and graceful signal shutdown handling.
+ */
+export async function runStandaloneDaemon(options?: {
+    sidecarMode?: boolean;
+    argv?: string[];
+    env?: NodeJS.ProcessEnv;
+}): Promise<void> {
+    const argv = options?.argv ?? process.argv;
+    const env = options?.env ?? process.env;
+    const sidecarMode = Boolean(options?.sidecarMode || argv.includes("--sidecar"));
+    const enableHostConfigCheck = env.AGY_DISABLE_HOST_CONFIG_CHECK !== "1";
 
-if (isDirectRun) {
     const globalConfigPath = getGlobalConfigPath();
-    const loaded = loadDaemonConfig({ env: process.env, globalConfigPath });
-    const pidFile = resolveDefaultPidFilePath({ env: process.env });
-    const logFile = resolveDefaultLogFilePath({ env: process.env });
+    const loaded = loadDaemonConfig({ env, globalConfigPath });
+    const pidFile = resolveDefaultPidFilePath({ env });
+    const logFile = resolveDefaultLogFilePath({ env });
 
     const daemon = new RpcDaemon(loaded.config, {
         watchdogMs: loaded.watchdogMs,
         subagentTtlMs: loaded.subagentTtlMs,
-        env: process.env,
+        env,
         globalConfig: loaded.globalConfig,
         pidFile,
         logFile,
         globalConfigPath,
         enableGlobalConfigWatch: true,
-        onWatchdogExit: () => process.exit(0)
+        sidecarMode,
+        enableHostConfigCheck,
+        onWatchdogExit: () => process.exit(0),
+        onHostDisabledExit: () => process.exit(0)
     });
 
     let disposeSignals: () => void = () => {};
@@ -994,13 +1183,26 @@ if (isDirectRun) {
 
     disposeSignals = registerDaemonShutdownSignals(shutdown);
 
-    daemon.start().catch((err) => {
+    try {
+        await daemon.start();
+    } catch (err) {
         disposeSignals();
-        if (err instanceof DaemonAlreadyRunningError) {
+        if (err instanceof DaemonAlreadyRunningError || err instanceof PluginDisabledError) {
             process.exit(0);
             return;
         }
         console.error("Failed to start RPC daemon:", err);
         process.exit(1);
-    });
+    }
+}
+
+// Standalone entry execution support when launched directly
+const isDirectRun = Boolean(
+    process.argv[1] &&
+    (process.argv[1].endsWith("daemon.js") || process.argv[1].endsWith("daemon.ts")) &&
+    !process.argv[1].includes("test")
+);
+
+if (isDirectRun) {
+    void runStandaloneDaemon();
 }

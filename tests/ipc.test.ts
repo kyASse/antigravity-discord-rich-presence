@@ -5,11 +5,24 @@ import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { IpcServer, sendIpcMessage, sendIpcRequest, getIpcAddress, probeSocketActive } from "../src/ipc";
-import { DaemonAlreadyRunningError, RpcDaemon } from "../src/daemon";
+import {
+    DaemonAlreadyRunningError,
+    PluginDisabledError,
+    RpcDaemon,
+    resolvePackageVersion
+} from "../src/daemon";
+import { clearHostConfigCache } from "../src/host-config";
 import { DaemonLogger } from "../src/logger";
 import { isPidAlive } from "../src/pid-lock";
-import { HookPayload, PresenceStatus, encodeInitialPayload, DEFAULT_CONFIG } from "../src/types";
+import {
+    HookPayload,
+    PresenceStatus,
+    encodeInitialPayload,
+    DEFAULT_CONFIG,
+    type DaemonStatusSnapshot
+} from "../src/types";
 
 async function waitForCondition(predicate: () => boolean | Promise<boolean>, timeoutMs = 3000): Promise<void> {
     const deadline = Date.now() + timeoutMs;
@@ -1696,5 +1709,250 @@ main().catch((err) => {
             webhookUrl: "https://discord.com/api/webhooks/123456789/trimmed-tok"
         });
         assert.equal((daemon as any).webhookBreakers.size, 1);
+    });
+
+    it("throws PluginDisabledError before binding IPC when host config disables the plugin at startup", async () => {
+        clearHostConfigCache();
+        const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "agy-daemon-disabled-start-"));
+        const hostConfigPath = path.join(tmpRoot, "config.json");
+        const logFile = path.join(tmpRoot, "daemon.log");
+        const testPipe = process.platform === "win32"
+            ? `\\\\.\\pipe\\agy-daemon-disabled-start-${process.pid}-${Date.now()}`
+            : path.join(tmpRoot, "daemon.sock");
+
+        fs.writeFileSync(
+            hostConfigPath,
+            JSON.stringify({ plugins: { "antigravity-discord-presence": { enabled: false } } }),
+            "utf8"
+        );
+
+        let loginCalled = false;
+        const mockRpc = {
+            login: async () => { loginCalled = true; },
+            destroy: async () => {},
+            user: { setActivity: async () => {}, clearActivity: async () => {} }
+        };
+
+        const daemon = new RpcDaemon(DEFAULT_CONFIG, {
+            ipcPath: testPipe,
+            logFile,
+            enableHostConfigCheck: true,
+            hostConfigPath,
+            pluginDirName: "antigravity-discord-presence",
+            rpcClient: mockRpc as any
+        });
+
+        try {
+            await assert.rejects(() => daemon.start(), (err: unknown) => {
+                return err instanceof PluginDisabledError && err.name === "PluginDisabledError";
+            });
+            assert.equal(daemon.ipcServer.isListening, false);
+            assert.equal(await probeSocketActive(testPipe, 100), false);
+            assert.equal(loginCalled, false);
+            assert.match(
+                fs.readFileSync(logFile, "utf8"),
+                /\[boot\] Plugin disabled in host config; exiting cleanly/
+            );
+        } finally {
+            clearHostConfigCache();
+            await daemon.stop();
+            fs.rmSync(tmpRoot, { recursive: true, force: true });
+        }
+    });
+
+    it("clears activity, stops IPC, and invokes onHostDisabledExit when host config flips to disabled at runtime", async () => {
+        clearHostConfigCache();
+        const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "agy-daemon-disabled-poll-"));
+        const hostConfigPath = path.join(tmpRoot, "config.json");
+        const pidFile = path.join(tmpRoot, "daemon.pid");
+        const testPipe = process.platform === "win32"
+            ? `\\\\.\\pipe\\agy-daemon-disabled-poll-${process.pid}-${Date.now()}`
+            : path.join(tmpRoot, "daemon.sock");
+
+        fs.writeFileSync(
+            hostConfigPath,
+            JSON.stringify({ plugins: { "antigravity-discord-presence": { enabled: true } } }),
+            "utf8"
+        );
+
+        let clearActivityCalls = 0;
+        let hostDisabledExitCount = 0;
+        const mockRpc = {
+            login: async () => {},
+            destroy: async () => {},
+            user: {
+                setActivity: async () => {},
+                clearActivity: async () => { clearActivityCalls++; }
+            }
+        };
+
+        const daemon = new RpcDaemon(DEFAULT_CONFIG, {
+            ipcPath: testPipe,
+            pidFile,
+            throttleMs: 0,
+            enableHostConfigCheck: true,
+            hostConfigPath,
+            hostConfigPollMs: 30,
+            pluginDirName: "antigravity-discord-presence",
+            onHostDisabledExit: () => { hostDisabledExitCount++; },
+            rpcClient: mockRpc as any
+        });
+
+        try {
+            await daemon.start();
+            assert.equal(daemon.ipcServer.isListening, true);
+            assert.equal(hostDisabledExitCount, 0);
+
+            fs.writeFileSync(
+                hostConfigPath,
+                JSON.stringify({ plugins: { "antigravity-discord-presence": { enabled: false } } }),
+                "utf8"
+            );
+
+            await waitForCondition(() => hostDisabledExitCount === 1, 1000);
+            assert.equal(clearActivityCalls, 1);
+            assert.equal(daemon.ipcServer.isListening, false);
+            assert.equal(fs.existsSync(pidFile), false);
+            assert.equal(hostDisabledExitCount, 1);
+        } finally {
+            clearHostConfigCache();
+            await daemon.stop();
+            fs.rmSync(tmpRoot, { recursive: true, force: true });
+        }
+    });
+
+    it("clears presence on idle watchdog in sidecarMode without exiting or closing IPC", async () => {
+        const testPipe = process.platform === "win32"
+            ? `\\\\.\\pipe\\agy-daemon-sidecar-wd-${process.pid}-${Date.now()}`
+            : `/tmp/agy-daemon-sidecar-wd-${process.pid}-${Date.now()}.sock`;
+
+        const setCalls: any[] = [];
+        let clearActivityCalls = 0;
+        let exitCount = 0;
+        const mockRpc = {
+            login: async () => {},
+            destroy: async () => {},
+            user: {
+                setActivity: async (act: any) => { setCalls.push(act); },
+                clearActivity: async () => { clearActivityCalls++; }
+            }
+        };
+
+        const daemon = new RpcDaemon(
+            { ...DEFAULT_CONFIG, idleTimeoutSeconds: 0.02 },
+            {
+                ipcPath: testPipe,
+                throttleMs: 0,
+                sidecarMode: true,
+                watchdogMs: 50,
+                activeWatchdogMs: 500,
+                onWatchdogExit: () => { exitCount++; },
+                rpcClient: mockRpc as any
+            }
+        );
+
+        try {
+            await daemon.start();
+            await daemon.handlePayload({ event: "PreInvocation", conversationId: "sidecar-c1" });
+            await daemon.handlePayload({
+                event: "Stop",
+                conversationId: "sidecar-c1",
+                terminationReason: "NO_TOOL_CALL"
+            });
+
+            await waitForCondition(() => clearActivityCalls >= 1, 1000);
+            assert.equal(daemon.stateMachine.getCurrentStatus(), PresenceStatus.IDLE);
+            assert.equal(exitCount, 0);
+            assert.equal(daemon.ipcServer.isListening, true);
+
+            const beforeResumeCalls = setCalls.length;
+            const sent = await sendIpcMessage(
+                { event: "PreInvocation", conversationId: "sidecar-c2" },
+                500,
+                testPipe
+            );
+            assert.equal(sent, true);
+            assert.equal(daemon.stateMachine.getCurrentStatus(), PresenceStatus.THINKING);
+            assert.ok(setCalls.length > beforeResumeCalls);
+        } finally {
+            await daemon.stop();
+        }
+    });
+
+    it("serves sanitized DaemonStatusSnapshot over IPC __query status without exposing webhookUrl", async () => {
+        const testPipe = process.platform === "win32"
+            ? `\\\\.\\pipe\\agy-daemon-status-query-${process.pid}-${Date.now()}`
+            : `/tmp/agy-daemon-status-query-${process.pid}-${Date.now()}.sock`;
+        const secretWebhook = "https://discord.com/api/webhooks/998877665544/super-secret-status-token";
+        const pkgJson = JSON.parse(
+            fs.readFileSync(
+                path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../package.json"),
+                "utf8"
+            )
+        ) as { version: string };
+
+        const mockRpc = {
+            login: async () => {},
+            destroy: async () => {},
+            user: { setActivity: async () => {}, clearActivity: async () => {} }
+        };
+
+        const daemon = new RpcDaemon(DEFAULT_CONFIG, {
+            ipcPath: testPipe,
+            throttleMs: 0,
+            sidecarMode: true,
+            env: {},
+            globalConfig: { webhookUrl: secretWebhook },
+            rpcClient: mockRpc as any
+        });
+
+        try {
+            await daemon.start();
+            await daemon.handlePayload({ event: "PreInvocation", conversationId: "status-c1" });
+
+            const response = await sendIpcRequest<DaemonStatusSnapshot>(
+                { __query: "status" },
+                500,
+                testPipe
+            );
+
+            assert.ok(response);
+            assert.equal(response.ok, true);
+            assert.ok(response.data);
+            assert.equal(response.data.version, resolvePackageVersion());
+            assert.equal(response.data.version, pkgJson.version);
+            assert.equal(response.data.pid, process.pid);
+            assert.equal(response.data.sidecarMode, true);
+            assert.equal(response.data.discordConnected, true);
+            assert.equal(response.data.webhookConfigured, true);
+            assert.equal(response.data.status, PresenceStatus.THINKING);
+            assert.equal(response.data.ipcPath, testPipe);
+            assert.equal(response.data.logEnabled, false);
+            assert.ok(response.data.uptimeSeconds >= 0);
+
+            const serialized = JSON.stringify(response);
+            assert.equal(serialized.includes(secretWebhook), false);
+            assert.equal(serialized.includes("super-secret-status-token"), false);
+            assert.equal(serialized.includes("998877665544"), false);
+        } finally {
+            await daemon.stop();
+        }
+    });
+
+    it("defines valid sidecars/daemon/sidecar.json manifest", () => {
+        const sidecarPath = path.resolve(
+            path.dirname(fileURLToPath(import.meta.url)),
+            "../sidecars/daemon/sidecar.json"
+        );
+        const manifest = JSON.parse(fs.readFileSync(sidecarPath, "utf8")) as {
+            command: string;
+            args: string[];
+            restart_policy: string;
+            has_web_ui: boolean;
+        };
+        assert.equal(manifest.restart_policy, "on_failure");
+        assert.equal(manifest.has_web_ui, false);
+        assert.equal(manifest.command, "node");
+        assert.equal(manifest.args[0], "main.mjs");
     });
 });
