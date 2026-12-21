@@ -1,6 +1,6 @@
 import os from "node:os";
 import path from "node:path";
-import type { PrivacyProfile } from "./types.js";
+import type { PrivacyProfile } from "./config-schema.js";
 
 /**
  * Strips authentication credentials and normalizes Git remote URLs to standard web URLs.
