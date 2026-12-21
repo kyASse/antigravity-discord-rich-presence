@@ -7,6 +7,7 @@ const require = __createRequire(import.meta.url);
 import fs4 from "node:fs";
 import os5 from "node:os";
 import path6 from "node:path";
+import { fileURLToPath as fileURLToPath2, pathToFileURL } from "node:url";
 
 // src/config.ts
 import fs2 from "node:fs";
@@ -1543,12 +1544,19 @@ ${USAGE_TEXT}`
       });
   }
 }
-var entryPath = process.argv[1] ?? "";
-var entryBase = path6.basename(entryPath);
-var isDirectRun = Boolean(
-  entryPath && (entryBase === "cli.js" || entryBase === "cli.ts") && !entryBase.includes("test")
-);
-if (isDirectRun) {
+function isDirectExecution(argv1, moduleUrl) {
+  if (!argv1) {
+    return false;
+  }
+  try {
+    const resolvedArgv = pathToFileURL(fs4.realpathSync(argv1)).href;
+    const resolvedModule = pathToFileURL(fs4.realpathSync(fileURLToPath2(moduleUrl))).href;
+    return resolvedArgv === resolvedModule;
+  } catch {
+    return false;
+  }
+}
+if (isDirectExecution(process.argv[1], import.meta.url)) {
   runCli(process.argv.slice(2)).then((result) => {
     process.stdout.write(result.output + "\n");
     process.exitCode = result.exitCode;
@@ -1558,5 +1566,6 @@ if (isDirectRun) {
   });
 }
 export {
+  isDirectExecution,
   runCli
 };

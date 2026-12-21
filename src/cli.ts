@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import {
     getGlobalConfigPath,
     getWorkspaceConfigPath,
@@ -790,15 +791,23 @@ export async function runCli(argv: string[], options?: CliRuntimeOptions): Promi
     }
 }
 
-const entryPath = process.argv[1] ?? "";
-const entryBase = path.basename(entryPath);
-const isDirectRun = Boolean(
-    entryPath &&
-    (entryBase === "cli.js" || entryBase === "cli.ts") &&
-    !entryBase.includes("test")
-);
+/**
+ * Returns true when `argv1` resolves (following symlinks/junctions) to the same file as `moduleUrl`.
+ */
+export function isDirectExecution(argv1: string | undefined, moduleUrl: string): boolean {
+    if (!argv1) {
+        return false;
+    }
+    try {
+        const resolvedArgv = pathToFileURL(fs.realpathSync(argv1)).href;
+        const resolvedModule = pathToFileURL(fs.realpathSync(fileURLToPath(moduleUrl))).href;
+        return resolvedArgv === resolvedModule;
+    } catch {
+        return false;
+    }
+}
 
-if (isDirectRun) {
+if (isDirectExecution(process.argv[1], import.meta.url)) {
     runCli(process.argv.slice(2))
         .then((result) => {
             process.stdout.write(result.output + "\n");

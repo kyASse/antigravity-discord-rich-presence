@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { runCli, type CliCheckResult } from "../src/cli.js";
+import { pathToFileURL } from "node:url";
+import { isDirectExecution, runCli, type CliCheckResult } from "../src/cli.js";
 import { clearHostConfigCache } from "../src/host-config.js";
 import { PresenceStatus, type DaemonStatusSnapshot } from "../src/types.js";
 
@@ -584,6 +585,55 @@ describe("cli", () => {
             assert.equal(networkErrRes.exitCode, 1);
             assert.ok(!networkErrRes.output.includes(SECRET_WEBHOOK_TOKEN));
             assert.match(networkErrRes.output, /network_error/);
+        });
+    });
+
+    describe("isDirectExecution", () => {
+        it("returns false for missing, empty, nonexistent, or different paths", () => {
+            const fx = setupIsolatedFixture();
+            const targetFile = path.join(fx.root, "cli.js");
+            const otherFile = path.join(fx.root, "other.js");
+            fs.writeFileSync(targetFile, "", "utf8");
+            fs.writeFileSync(otherFile, "", "utf8");
+            const moduleUrl = pathToFileURL(targetFile).href;
+
+            assert.equal(isDirectExecution(undefined, moduleUrl), false);
+            assert.equal(isDirectExecution("", moduleUrl), false);
+            assert.equal(isDirectExecution(path.join(fx.root, "does-not-exist.js"), moduleUrl), false);
+            assert.equal(isDirectExecution(otherFile, moduleUrl), false);
+            assert.equal(isDirectExecution(targetFile, "not-a-file-url"), false);
+        });
+
+        it("returns true for direct path and symlink/junction alias (package.json#bin style)", () => {
+            const fx = setupIsolatedFixture();
+            const realDir = path.join(fx.root, "real-bin");
+            const linkDir = path.join(fx.root, "link-bin");
+            fs.mkdirSync(realDir, { recursive: true });
+            const realCli = path.join(realDir, "cli.js");
+            fs.writeFileSync(realCli, "", "utf8");
+            const moduleUrl = pathToFileURL(realCli).href;
+
+            assert.equal(isDirectExecution(realCli, moduleUrl), true);
+
+            // Directory junction (works unprivileged on Windows and POSIX)
+            fs.symlinkSync(realDir, linkDir, process.platform === "win32" ? "junction" : "dir");
+            assert.equal(isDirectExecution(path.join(linkDir, "cli.js"), moduleUrl), true);
+
+            // Renamed file symlink (e.g. node_modules/.bin/antigravity-discord-rpc -> bin/cli.js)
+            const binAlias = path.join(fx.root, "antigravity-discord-rpc");
+            let fileSymlinkCreated = false;
+            try {
+                fs.symlinkSync(realCli, binAlias, "file");
+                fileSymlinkCreated = true;
+            } catch (err) {
+                const code = (err as NodeJS.ErrnoException | null)?.code;
+                if (process.platform !== "win32" || (code !== "EPERM" && code !== "EACCES")) {
+                    throw err;
+                }
+            }
+            if (fileSymlinkCreated) {
+                assert.equal(isDirectExecution(binAlias, moduleUrl), true);
+            }
         });
     });
 });
