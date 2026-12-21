@@ -8,7 +8,8 @@ import {
     type HookPayload,
     type PresenceActivity,
     type PluginConfig,
-    type PrivacyProfile
+    type PrivacyProfile,
+    type StateStatusSnapshot
 } from "./types.js";
 import {
     getWorkspaceConfigPath,
@@ -721,6 +722,70 @@ export class PresenceStateMachine {
             ...(workspace.workspaceOverrides ?? {}),
             ...this.envOverrides
         };
+    }
+
+    /**
+     * Returns the effective global/env webhook URL while strictly ignoring workspace overrides.
+     */
+    public getEffectiveWebhookUrl(): string | undefined {
+        return (this.envOverrides.webhookUrl ?? this.baseConfig.webhookUrl)?.trim() || undefined;
+    }
+
+    /**
+     * Returns a sanitized snapshot of current presence state for IPC status queries.
+     * Never exposes raw filesystem paths or webhook URLs, and omits activeWorkspaceName under stealth.
+     */
+    public getStatusSnapshot(): StateStatusSnapshot {
+        const now = this.now();
+        this.pruneStaleSubagents(now);
+
+        let activeWorkspaces = 0;
+        for (const workspace of this.workspaces.values()) {
+            if (this.getWorkspaceStatus(workspace.key) !== PresenceStatus.STOPPED) {
+                activeWorkspaces++;
+            }
+        }
+        const activeSubagents = this.countActiveSubagents();
+        const winning = this.getWinningWorkspace();
+
+        if (!winning) {
+            return {
+                status: PresenceStatus.STOPPED,
+                activeWorkspaces,
+                activeSubagents,
+                effectivePrivacyProfile: resolveEffectivePrivacyProfile(this.config)
+            };
+        }
+
+        const effectiveConfig = this.getEffectiveConfig(winning.workspace, now);
+        const effectivePrivacyProfile = resolveEffectivePrivacyProfile(effectiveConfig);
+        const activity = this.buildActivity(winning);
+
+        const snapshot: StateStatusSnapshot = {
+            status: winning.status,
+            activeWorkspaces,
+            activeSubagents,
+            effectivePrivacyProfile
+        };
+
+        if (effectivePrivacyProfile !== "stealth" && winning.workspace.key !== DEFAULT_WORKSPACE_KEY) {
+            const rawName =
+                winning.workspace.gitInfo?.repoName ||
+                (winning.workspace.cwd ? path.basename(winning.workspace.cwd) : undefined);
+            const sanitizedName = rawName ? truncateRpcText(rawName, 128) : undefined;
+            if (sanitizedName) {
+                snapshot.activeWorkspaceName = sanitizedName;
+            }
+        }
+
+        if (activity?.details) {
+            snapshot.currentDetails = activity.details;
+        }
+        if (activity?.state) {
+            snapshot.currentState = activity.state;
+        }
+
+        return snapshot;
     }
 
     /**

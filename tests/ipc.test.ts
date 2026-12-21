@@ -2,9 +2,10 @@ import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { IpcServer, sendIpcMessage, getIpcAddress, probeSocketActive } from "../src/ipc";
+import { IpcServer, sendIpcMessage, sendIpcRequest, getIpcAddress, probeSocketActive } from "../src/ipc";
 import { DaemonAlreadyRunningError, RpcDaemon } from "../src/daemon";
 import { DaemonLogger } from "../src/logger";
 import { isPidAlive } from "../src/pid-lock";
@@ -132,6 +133,136 @@ describe("Local IPC Channel", () => {
             fakeAddress
         );
         assert.equal(success, false);
+    });
+
+    it("dispatches status query to onQuery and returns envelope via sendIpcRequest", async () => {
+        const receivedQueries: unknown[] = [];
+        server.onQuery = async (query) => {
+            receivedQueries.push(query);
+            return { status: PresenceStatus.THINKING, pid: 123 };
+        };
+        try {
+            const response = await sendIpcRequest<{ status: PresenceStatus; pid: number }>(
+                { __query: "status" },
+                1000,
+                testPipe
+            );
+            assert.deepEqual(receivedQueries, [{ __query: "status" }]);
+            assert.deepEqual(response, {
+                ok: true,
+                data: { status: PresenceStatus.THINKING, pid: 123 }
+            });
+        } finally {
+            server.onQuery = undefined;
+        }
+    });
+
+    it("returns unsupported_query for unknown __query or missing onQuery", async () => {
+        server.onQuery = undefined;
+        const missingHandler = await sendIpcRequest({ __query: "status" }, 1000, testPipe);
+        assert.deepEqual(missingHandler, { ok: false, error: "unsupported_query" });
+
+        let queryCalled = false;
+        server.onQuery = async () => {
+            queryCalled = true;
+            return { status: PresenceStatus.IDLE };
+        };
+        try {
+            const unknownQuery = await sendIpcRequest({ __query: "bogus" }, 1000, testPipe);
+            assert.deepEqual(unknownQuery, { ok: false, error: "unsupported_query" });
+            assert.equal(queryCalled, false);
+        } finally {
+            server.onQuery = undefined;
+        }
+    });
+
+    it("keeps routing regular hook payloads to onMessage and returning { ok: true }", async () => {
+        let receivedHook: HookPayload | null = null;
+        let queryCalled = false;
+        server.onMessage = (payload) => {
+            receivedHook = payload;
+        };
+        server.onQuery = async () => {
+            queryCalled = true;
+            return { status: PresenceStatus.IDLE };
+        };
+        try {
+            const response = await sendIpcRequest({ event: "PreInvocation" }, 1000, testPipe);
+            assert.deepEqual(response, { ok: true });
+            assert.deepEqual(receivedHook, { event: "PreInvocation" });
+            assert.equal(queryCalled, false);
+        } finally {
+            server.onMessage = undefined;
+            server.onQuery = undefined;
+        }
+    });
+
+    it("returns null from sendIpcRequest when unreachable, timed out, EOF, or invalid JSON", async () => {
+        const fakeAddress = process.platform === "win32"
+            ? `\\\\.\\pipe\\agy-nonexistent-req-${process.pid}-${Date.now()}`
+            : `/tmp/agy-nonexistent-req-${process.pid}-${Date.now()}.sock`;
+        assert.equal(await sendIpcRequest({ __query: "status" }, 150, fakeAddress), null);
+
+        const rawCases: Array<{
+            name: string;
+            handler: (socket: net.Socket) => void;
+            timeoutMs: number;
+        }> = [
+            {
+                name: "timeout",
+                timeoutMs: 80,
+                handler: () => {
+                    // Intentionally leave socket open without replying
+                }
+            },
+            {
+                name: "invalid_json",
+                timeoutMs: 500,
+                handler: (socket) => {
+                    socket.once("data", () => {
+                        socket.write("not-json\n");
+                    });
+                }
+            },
+            {
+                name: "eof_without_newline",
+                timeoutMs: 500,
+                handler: (socket) => {
+                    socket.once("data", () => {
+                        socket.end(JSON.stringify({ ok: true }));
+                    });
+                }
+            }
+        ];
+
+        for (const testCase of rawCases) {
+            const pipePath = process.platform === "win32"
+                ? `\\\\.\\pipe\\agy-raw-req-${testCase.name}-${process.pid}-${Date.now()}`
+                : `/tmp/agy-raw-req-${testCase.name}-${process.pid}-${Date.now()}.sock`;
+            const sockets = new Set<net.Socket>();
+            const rawServer = net.createServer((socket) => {
+                sockets.add(socket);
+                socket.on("close", () => sockets.delete(socket));
+                socket.on("error", () => sockets.delete(socket));
+                testCase.handler(socket);
+            });
+            await new Promise<void>((resolve, reject) => {
+                rawServer.once("error", reject);
+                rawServer.listen(pipePath, () => resolve());
+            });
+            try {
+                const res = await sendIpcRequest({ __query: "status" }, testCase.timeoutMs, pipePath);
+                assert.equal(res, null, `Expected null for case: ${testCase.name}`);
+            } finally {
+                for (const sock of sockets) {
+                    sock.destroy();
+                }
+                await new Promise<void>((resolve) => rawServer.close(() => resolve()));
+                if (process.platform !== "win32" && fs.existsSync(pipePath)) {
+                    fs.unlinkSync(pipePath);
+                }
+            }
+        }
     });
 });
 
