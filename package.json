@@ -4,9 +4,15 @@
   "description": "Discord Rich Presence plugin for Antigravity App",
   "type": "module",
   "main": "bin/dispatch.js",
+  "bin": {
+    "antigravity-discord-rpc": "bin/cli.js"
+  },
   "scripts": {
     "build": "node scripts/build.mjs",
     "prepack": "npm run build",
+    "status": "node bin/cli.js --status",
+    "doctor": "node bin/cli.js --doctor",
+    "test-webhook": "node bin/cli.js --test-webhook",
     "assets:generate": "node scripts/generate-discord-assets.mjs",
     "test": "tsx --test tests/**/*.test.ts"
   },
