@@ -409,6 +409,8 @@ function parseConfigOverridesFromEnv(env = process.env) {
 }
 
 // src/config.ts
+var ALL_CONFIG_KEYS = new Set(Object.keys(CONFIG_SCHEMA));
+var WORKSPACE_OVERRIDE_KEY_SET = new Set(WORKSPACE_OVERRIDE_KEYS);
 function isEnoent2(err) {
   return err?.code === "ENOENT";
 }
@@ -1238,7 +1240,9 @@ async function handleStatus(params) {
     ...snapshot.currentState !== void 0 ? { currentState: sanitizeText(snapshot.currentState, homedir) } : {},
     ipcPath: sanitizeText(String(snapshot.ipcPath || ipcPath), homedir),
     logEnabled: Boolean(snapshot.logEnabled),
-    webhookConfigured: Boolean(snapshot.webhookConfigured)
+    webhookConfigured: Boolean(snapshot.webhookConfigured),
+    ...typeof snapshot.connectedPipe === "string" && snapshot.connectedPipe.length > 0 ? { connectedPipe: sanitizeText(snapshot.connectedPipe, homedir) } : {},
+    ...typeof snapshot.webUiEnabled === "boolean" ? { webUiEnabled: snapshot.webUiEnabled } : {}
   };
   if (json) {
     return {
@@ -1253,9 +1257,12 @@ async function handleStatus(params) {
     `PID: ${sanitizedSnapshot.pid}`,
     `Mode: ${sanitizedSnapshot.mode}`,
     `Uptime: ${formatUptime(sanitizedSnapshot.uptimeSeconds)}`,
-    `Discord: ${discordLabel}`,
-    `Presence: ${sanitizedSnapshot.status}`
+    `Discord: ${discordLabel}`
   ];
+  if (sanitizedSnapshot.connectedPipe !== void 0) {
+    lines.push(`Connected Pipe: ${sanitizedSnapshot.connectedPipe}`);
+  }
+  lines.push(`Presence: ${sanitizedSnapshot.status}`);
   if (sanitizedSnapshot.activeWorkspaceName !== void 0) {
     lines.push(`Workspace: ${sanitizedSnapshot.activeWorkspaceName}`);
   }
@@ -1273,6 +1280,9 @@ async function handleStatus(params) {
     `Webhook configured: ${sanitizedSnapshot.webhookConfigured ? "yes" : "no"}`,
     `IPC: ${sanitizedSnapshot.ipcPath}`
   );
+  if (sanitizedSnapshot.webUiEnabled !== void 0) {
+    lines.push(`Web UI: ${sanitizedSnapshot.webUiEnabled ? "enabled" : "disabled"}`);
+  }
   return {
     exitCode: 0,
     output: lines.join("\n")

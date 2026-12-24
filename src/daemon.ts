@@ -50,7 +50,7 @@ import {
 import { WebUiServer } from "./web-ui-server.js";
 
 const MAX_WEBHOOK_BREAKERS = 16;
-const DEFAULT_FALLBACK_VERSION = "1.6.0";
+const DEFAULT_FALLBACK_VERSION = "2.0.0";
 const MAX_VERSION_WALK_DEPTH = 5;
 const WORKSPACE_OVERRIDE_KEY_SET = new Set<string>(WORKSPACE_OVERRIDE_KEYS);
 const OPTIONAL_STRING_CONFIG_KEYS = new Set<string>([

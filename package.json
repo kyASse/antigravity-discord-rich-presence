@@ -28,9 +28,7 @@
   ],
   "author": "Antigravity Engineering",
   "license": "MIT",
-  "dependencies": {
-    "@xhayper/discord-rpc": "^1.2.0"
-  },
+  "dependencies": {},
   "devDependencies": {
     "@resvg/resvg-js": "^2.6.2",
     "@types/node": "^22.0.0",
