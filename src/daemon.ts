@@ -47,6 +47,7 @@ import {
     validateDiscordWebhookUrl,
     type WebhookDeliveryResult
 } from "./webhook.js";
+import { WebUiServer } from "./web-ui-server.js";
 
 const MAX_WEBHOOK_BREAKERS = 16;
 const DEFAULT_FALLBACK_VERSION = "1.6.0";
@@ -228,7 +229,7 @@ export class RpcDaemon {
     private readonly webhookBreakers = new Map<string, CircuitBreaker>();
 
     private rpcClient: DiscordRpcClientLike;
-    private webUiServer: { port: number | null } | null = null;
+    private webUiServer: WebUiServer | null = null;
     private globalConfigWatcher: GlobalConfigWatcher | null = null;
     private hostConfigPollTimer: NodeJS.Timeout | null = null;
     private startedAt = Date.now();
@@ -267,7 +268,7 @@ export class RpcDaemon {
         this.globalConfigPath = options.globalConfigPath ?? getGlobalConfigPath();
         this.enableGlobalConfigWatch = Boolean(options.enableGlobalConfigWatch);
         this.sidecarMode = Boolean(options.sidecarMode);
-        this.enableWebUi = options.enableWebUi ?? (this.sidecarMode && options.webUiPort !== undefined);
+        this.enableWebUi = options.enableWebUi ?? (options.webUiPort !== undefined || this.sidecarMode);
         this.webUiPort =
             this.enableWebUi &&
             typeof options.webUiPort === "number" &&
@@ -332,6 +333,10 @@ export class RpcDaemon {
 
     public get isConnected(): boolean {
         return this._isConnected;
+    }
+
+    public get boundWebUiPort(): number | null {
+        return this.webUiServer?.port ?? null;
     }
 
     /**
@@ -1223,6 +1228,54 @@ export class RpcDaemon {
         return run;
     }
 
+    private async startWebUiServer(): Promise<void> {
+        if (this.webUiPort === undefined || !this.enableWebUi || this.isStopping) {
+            return;
+        }
+        const assetsDir = path.resolve(
+            path.dirname(fileURLToPath(import.meta.url)),
+            "..",
+            "assets",
+            "discord-rpc"
+        );
+        const server = new WebUiServer({
+            port: this.webUiPort,
+            version: this.version,
+            assetsDir,
+            handler: {
+                getControlCenterState: () => this.getControlCenterState(),
+                getRecentLogs: (limit) => this.getRecentLogs(limit),
+                saveConfigFromUi: (req) => this.saveConfigFromUi(req),
+                forceReconnect: () => this.forceReconnect(),
+                clearPresenceNow: () => this.clearPresenceNow(),
+                testWebhookNow: () => this.testWebhookNow()
+            },
+            onWarning: (msg) => {
+                this.logger.warn(msg);
+            }
+        });
+
+        try {
+            const boundPort = await server.start();
+            if (this.isStopping) {
+                await server.stop();
+                return;
+            }
+            this.webUiServer = server;
+            this.logger.info(`Control Center Web UI listening on http://127.0.0.1:${boundPort}`);
+        } catch (err) {
+            try {
+                await server.stop();
+            } catch {
+                // ignore
+            }
+            const errMsg = err instanceof Error ? err.message : String(err ?? "unknown error");
+            this.logger.warn(
+                `Failed to start Control Center Web UI on 127.0.0.1:${this.webUiPort}: ${errMsg}`
+            );
+        }
+    }
+
     /**
      * Starts the IPC server and connects to Discord RPC.
      */
@@ -1262,6 +1315,10 @@ export class RpcDaemon {
                     return;
                 }
                 this.logger.info("[boot] Starting RPC daemon");
+
+                if (this.webUiPort !== undefined && this.enableWebUi) {
+                    await this.startWebUiServer();
+                }
 
                 // Warm up git metadata cache sequentially so concurrent boot hooks share one git probe
                 try {
@@ -1331,6 +1388,16 @@ export class RpcDaemon {
         this.clearIdleTimer();
         this.clearThrottleTimer();
         this.clearSubagentReaperTimer();
+
+        if (this.webUiServer) {
+            const webUi = this.webUiServer;
+            this.webUiServer = null;
+            try {
+                await webUi.stop();
+            } catch {
+                // ignore
+            }
+        }
 
         if (this._isConnected && this.rpcClient.user?.clearActivity) {
             try {
