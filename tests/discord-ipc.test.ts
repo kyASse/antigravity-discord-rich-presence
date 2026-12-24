@@ -668,4 +668,104 @@ describe("NativeDiscordIpcClient", () => {
             await server.close();
         }
     });
+
+    it("rejects login promptly when destroy is called mid-probe without hanging", async () => {
+        const missingPipe = makeTestPipePath("mid-probe-destroy");
+        const client = new NativeDiscordIpcClient({
+            clientId: "111222333",
+            candidatePaths: [missingPipe],
+            connectTimeoutMs: 5000,
+            handshakeTimeoutMs: 5000
+        });
+
+        const loginPromise = client.login();
+        const destroyPromise = client.destroy();
+
+        const sentinel = Symbol("timeout");
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+            const outcome = await Promise.race([
+                loginPromise.then(
+                    () => "resolved" as const,
+                    () => "rejected" as const
+                ),
+                new Promise<typeof sentinel>((resolve) => {
+                    timer = setTimeout(() => resolve(sentinel), 500);
+                    timer.unref();
+                })
+            ]);
+            assert.equal(outcome, "rejected");
+            await destroyPromise;
+            assert.equal(client.connectedPipe, undefined);
+        } finally {
+            if (timer) clearTimeout(timer);
+            await client.destroy();
+        }
+    });
+
+    it("rejects login without emitting ready when READY and OP_CLOSE arrive coalesced", async () => {
+        const pipePath = makeTestPipePath("ready-close-coalesced");
+        const server = await startMockDiscordServer(pipePath, (frame, socket) => {
+            if (frame.op === DISCORD_IPC_OPCODE.HANDSHAKE) {
+                socket.write(
+                    Buffer.concat([
+                        makeReadyFrame(),
+                        encodeIpcFrame(DISCORD_IPC_OPCODE.CLOSE, { message: "closing immediately" })
+                    ])
+                );
+            }
+        });
+
+        const client = new NativeDiscordIpcClient({
+            clientId: "111222333",
+            candidatePaths: [pipePath],
+            heartbeatIntervalMs: 50,
+            heartbeatTimeoutMs: 200
+        });
+
+        let readyEmitted = false;
+        client.on("ready", () => {
+            readyEmitted = true;
+        });
+
+        try {
+            await assert.rejects(() => client.login());
+            assert.equal(readyEmitted, false);
+            assert.equal(client.connectedPipe, undefined);
+        } finally {
+            await client.destroy();
+            await server.close();
+        }
+    });
+
+    it("does not leak an unhandled socket error when server destroys immediately on connect", async () => {
+        const pipePath = makeTestPipePath("immediate-close");
+        const server = net.createServer((socket) => {
+            socket.on("error", () => {});
+            socket.destroy();
+        });
+        await new Promise<void>((resolve, reject) => {
+            server.once("error", reject);
+            server.listen(pipePath, () => resolve());
+        });
+
+        const client = new NativeDiscordIpcClient({
+            clientId: "111222333",
+            candidatePaths: [pipePath],
+            connectTimeoutMs: 500,
+            handshakeTimeoutMs: 500
+        });
+        client.on("error", () => {});
+
+        try {
+            await assert.rejects(() => client.login());
+            assert.equal(client.connectedPipe, undefined);
+        } finally {
+            await client.destroy();
+            await new Promise<void>((resolve) => server.close(() => resolve()));
+            if (process.platform !== "win32" && fs.existsSync(pipePath)) {
+                fs.unlinkSync(pipePath);
+            }
+        }
+    });
 });

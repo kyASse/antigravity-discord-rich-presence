@@ -336,7 +336,7 @@ export class NativeDiscordIpcClient extends EventEmitter implements DiscordRpcCl
     private readonly transportEmitter = new EventEmitter();
 
     private socket: net.Socket | null = null;
-    private activeProbeSocket: net.Socket | null = null;
+    private cancelActiveProbe: (() => void) | null = null;
     private readBuffer: Buffer = Buffer.alloc(0);
     private _connectedPipe?: string;
     private connected = false;
@@ -427,9 +427,10 @@ export class NativeDiscordIpcClient extends EventEmitter implements DiscordRpcCl
         this.clearHeartbeatTimers();
         this.clearHandshakeTimer();
 
-        if (this.activeProbeSocket) {
-            detachAndDestroySocket(this.activeProbeSocket);
-            this.activeProbeSocket = null;
+        if (this.cancelActiveProbe) {
+            const cancel = this.cancelActiveProbe;
+            this.cancelActiveProbe = null;
+            cancel();
         }
 
         const sock = this.socket;
@@ -495,8 +496,12 @@ export class NativeDiscordIpcClient extends EventEmitter implements DiscordRpcCl
 
         await this.performHandshake(connectedSocket);
 
-        if (this.destroyed) {
-            throw new Error("NativeDiscordIpcClient has been destroyed");
+        if (this.destroyed || this.socket !== connectedSocket || this.disconnectNotified) {
+            throw new Error(
+                this.destroyed
+                    ? "NativeDiscordIpcClient has been destroyed"
+                    : "Discord IPC disconnected during handshake"
+            );
         }
 
         this.connected = true;
@@ -513,8 +518,8 @@ export class NativeDiscordIpcClient extends EventEmitter implements DiscordRpcCl
             const finish = (result: net.Socket | null) => {
                 if (settled) return;
                 settled = true;
-                if (this.activeProbeSocket === sock) {
-                    this.activeProbeSocket = null;
+                if (this.cancelActiveProbe === cancel) {
+                    this.cancelActiveProbe = null;
                 }
                 if (sock && result !== sock) {
                     detachAndDestroySocket(sock);
@@ -525,13 +530,15 @@ export class NativeDiscordIpcClient extends EventEmitter implements DiscordRpcCl
                         // ignore
                     }
                     sock.removeAllListeners();
+                    sock.on("error", () => {});
                 }
                 resolve(result);
             };
+            const cancel = () => finish(null);
+            this.cancelActiveProbe = cancel;
 
             try {
                 sock = net.createConnection(pipePath);
-                this.activeProbeSocket = sock;
                 sock.setTimeout(this.connectTimeoutMs);
                 sock.once("connect", () => finish(this.destroyed ? null : sock));
                 sock.once("timeout", () => finish(null));
@@ -544,6 +551,7 @@ export class NativeDiscordIpcClient extends EventEmitter implements DiscordRpcCl
     }
 
     private attachSocketHandlers(socket: net.Socket): void {
+        socket.removeAllListeners();
         socket.on("data", (chunk: Buffer | string) => {
             if (this.socket !== socket || this.destroyed) return;
             const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, "utf-8");
