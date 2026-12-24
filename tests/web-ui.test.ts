@@ -93,6 +93,21 @@ function assertBaseSecurityHeaders(headers: http.IncomingHttpHeaders): void {
     assert.equal(headers["referrer-policy"], "no-referrer");
 }
 
+function assertNoHomePathLeak(text: string, home: string, label: string): void {
+    const lower = text.toLowerCase();
+    const variants = new Set([
+        home,
+        home.replace(/\\/g, "/"),
+        home.replace(/\//g, "\\"),
+        JSON.stringify(home).slice(1, -1)
+    ]);
+    for (const variant of variants) {
+        if (variant) {
+            assert.ok(!lower.includes(variant.toLowerCase()), `${label} must not leak home path variant`);
+        }
+    }
+}
+
 function createMockSnapshot(overrides?: Partial<ControlCenterStateSnapshot>): ControlCenterStateSnapshot {
     return {
         daemon: {
@@ -472,7 +487,7 @@ describe("WebUiServer", () => {
             });
             assert.equal(stateRes.status, 200);
             assertBaseSecurityHeaders(stateRes.headers);
-            assert.ok(!stateRes.text.includes(home), "home dir must be redacted in /api/state");
+            assertNoHomePathLeak(stateRes.text, home, "/api/state");
             assert.ok(!stateRes.text.includes(SAMPLE_WEBHOOK_TOKEN), "webhook token must not leak in /api/state");
             const stateJson = JSON.parse(stateRes.text) as ControlCenterStateSnapshot;
             assert.ok(stateJson.daemon.ipcPath.includes("<USER_HOME>"));
@@ -486,7 +501,7 @@ describe("WebUiServer", () => {
                 headers: { Host: `127.0.0.1:${port}` }
             });
             assert.equal(logsRes.status, 200);
-            assert.ok(!logsRes.text.includes(home), "home dir must be redacted in /api/logs");
+            assertNoHomePathLeak(logsRes.text, home, "/api/logs");
             assert.ok(!logsRes.text.includes(SAMPLE_WEBHOOK_TOKEN), "webhook token must not leak in /api/logs");
 
             const reconnectRes = await rawRequest({
@@ -499,8 +514,93 @@ describe("WebUiServer", () => {
                 }
             });
             assert.equal(reconnectRes.status, 200);
-            assert.ok(!reconnectRes.text.includes(home));
+            assertNoHomePathLeak(reconnectRes.text, home, "/api/actions/reconnect");
             assert.ok(!reconnectRes.text.includes(SAMPLE_WEBHOOK_TOKEN));
+        } finally {
+            await server.stop();
+        }
+    });
+
+    it("redacts workspaces[].displayPath, daemon/preview details & state, workspaceOverrides.webhookUrl, and POST /api/config errors defensively", async () => {
+        const home = os.homedir();
+        const rawWorkspacePath = path.join(home, "secret-projects", "private-repo");
+        const { handler } = createMockHandler({
+            getControlCenterState: () =>
+                createMockSnapshot({
+                    daemon: {
+                        ...createMockSnapshot().daemon,
+                        currentDetails: `Editing ${rawWorkspacePath} with ${SAMPLE_WEBHOOK_URL}`,
+                        currentState: `Home ${rawWorkspacePath} token=${SAMPLE_WEBHOOK_TOKEN}`
+                    },
+                    preview: {
+                        details: `Running in ${rawWorkspacePath} (${SAMPLE_WEBHOOK_URL})`,
+                        state: `Project ${rawWorkspacePath} Bearer ${SAMPLE_WEBHOOK_TOKEN}`,
+                        startTimestamp: 1700000000
+                    },
+                    workspaces: [
+                        {
+                            key: "ws_0123456789abcdef",
+                            name: "private-repo",
+                            displayPath: `${rawWorkspacePath}?secret=${SAMPLE_WEBHOOK_TOKEN}`,
+                            status: PresenceStatus.THINKING,
+                            activeSubagents: 0,
+                            effectivePrivacyProfile: "balanced",
+                            hasWorkspaceConfig: true,
+                            workspaceOverrides: {
+                                privacyProfile: "balanced",
+                                webhookUrl: SAMPLE_WEBHOOK_URL
+                            },
+                            gitBreaker: { open: false, failCount: 0, remainingMs: 0 }
+                        }
+                    ]
+                }),
+            saveConfigFromUi: () => ({
+                ok: false,
+                status: 400,
+                error: `Failed at ${rawWorkspacePath} using ${SAMPLE_WEBHOOK_URL}`
+            })
+        });
+
+        const server = new WebUiServer({
+            port: 0,
+            version: "2.0.0",
+            assetsDir: REAL_ASSETS_DIR,
+            handler
+        });
+        const port = await server.start();
+        try {
+            const stateRes = await rawRequest({
+                port,
+                path: "/api/state",
+                headers: { Host: `127.0.0.1:${port}` }
+            });
+            assert.equal(stateRes.status, 200);
+            assertNoHomePathLeak(stateRes.text, home, "/api/state defense-in-depth");
+            assert.equal(stateRes.text.includes(SAMPLE_WEBHOOK_TOKEN), false);
+            const stateJson = JSON.parse(stateRes.text) as ControlCenterStateSnapshot;
+            assert.ok(stateJson.daemon.currentDetails?.includes("<USER_HOME>"));
+            assert.ok(stateJson.daemon.currentState?.includes("<USER_HOME>"));
+            assert.ok(stateJson.preview?.details?.includes("<USER_HOME>"));
+            assert.ok(stateJson.preview?.state?.includes("<USER_HOME>"));
+            assert.ok(stateJson.workspaces[0].displayPath.includes("<USER_HOME>"));
+            assert.equal("webhookUrl" in stateJson.workspaces[0].workspaceOverrides, false);
+            assert.equal(stateJson.workspaces[0].workspaceOverrides.privacyProfile, "balanced");
+
+            const saveErrRes = await rawRequest({
+                port,
+                method: "POST",
+                path: "/api/config",
+                headers: {
+                    Host: `127.0.0.1:${port}`,
+                    "X-Agy-Csrf-Token": server.csrfToken,
+                    "Content-Type": "application/json"
+                },
+                body: JSON.stringify({ scope: "global", updates: { privacyProfile: "stealth" } })
+            });
+            assert.equal(saveErrRes.status, 400);
+            assertNoHomePathLeak(saveErrRes.text, home, "POST /api/config error");
+            assert.equal(saveErrRes.text.includes(SAMPLE_WEBHOOK_TOKEN), false);
+            assert.ok(saveErrRes.text.includes("<USER_HOME>"));
         } finally {
             await server.stop();
         }
@@ -867,11 +967,15 @@ describe("RpcDaemon Web UI integration", () => {
             });
             assert.equal(stateRes.status, 200);
             assert.ok(!stateRes.text.includes(SAMPLE_WEBHOOK_TOKEN));
-            assert.ok(!stateRes.text.includes(home));
+            assertNoHomePathLeak(stateRes.text, home, "daemon /api/state");
             const stateJson = JSON.parse(stateRes.text) as ControlCenterStateSnapshot;
             assert.deepEqual(stateJson.webhook, { configured: true, host: "discord.com" });
             assert.equal(stateJson.workspaces.length, 1);
             const wsKey = stateJson.workspaces[0].key;
+            assert.match(wsKey, /^ws_[0-9a-f]{16}$/);
+            assert.equal(wsKey.toLowerCase().includes("my-workspace"), false);
+            assert.equal(wsKey.includes("/"), false);
+            assert.equal(wsKey.includes("\\"), false);
 
             const assetRes = await rawRequest({
                 port: port!,
@@ -929,7 +1033,7 @@ describe("RpcDaemon Web UI integration", () => {
             });
             assert.equal(saveOk.status, 200);
             assert.ok(!saveOk.text.includes(SAMPLE_WEBHOOK_TOKEN));
-            assert.ok(!saveOk.text.includes(home));
+            assertNoHomePathLeak(saveOk.text, home, "daemon POST /api/config");
             const persisted = JSON.parse(fs.readFileSync(globalConfigPath, "utf8")) as {
                 privacyProfile?: string;
             };

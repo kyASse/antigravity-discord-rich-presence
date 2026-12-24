@@ -68,11 +68,37 @@ function sanitizeControlCenterSnapshot(
         ipcPath: redactText(snapshot.daemon.ipcPath),
         ...(snapshot.daemon.connectedPipe !== undefined
             ? { connectedPipe: redactText(snapshot.daemon.connectedPipe) }
+            : {}),
+        ...(snapshot.daemon.currentDetails !== undefined
+            ? { currentDetails: redactText(snapshot.daemon.currentDetails) }
+            : {}),
+        ...(snapshot.daemon.currentState !== undefined
+            ? { currentState: redactText(snapshot.daemon.currentState) }
             : {})
     };
+    const preview = snapshot.preview
+        ? {
+              ...snapshot.preview,
+              ...(snapshot.preview.details !== undefined
+                  ? { details: redactText(snapshot.preview.details) }
+                  : {}),
+              ...(snapshot.preview.state !== undefined
+                  ? { state: redactText(snapshot.preview.state) }
+                  : {})
+          }
+        : null;
+    const workspaces = Array.isArray(snapshot.workspaces)
+        ? snapshot.workspaces.map((ws) => ({
+              ...ws,
+              displayPath: redactText(ws.displayPath),
+              workspaceOverrides: stripWebhookUrl(ws.workspaceOverrides ?? {})
+          }))
+        : snapshot.workspaces;
     return {
         ...snapshot,
         daemon,
+        preview,
+        workspaces,
         globalConfig: stripWebhookUrl(snapshot.globalConfig),
         effectiveConfig: stripWebhookUrl(snapshot.effectiveConfig)
     };
@@ -580,7 +606,7 @@ export class WebUiServer {
 
         const result = this.handler.saveConfigFromUi(parsed as unknown as ConfigSaveRequest);
         if (!result.ok) {
-            this.sendJson(res, result.status, { ok: false, error: result.error });
+            this.sendJson(res, result.status, { ok: false, error: redactText(result.error) });
             return;
         }
 

@@ -4,7 +4,7 @@ const require = __createRequire(import.meta.url);
 
 
 // src/daemon.ts
-import crypto6 from "node:crypto";
+import crypto7 from "node:crypto";
 import fs10 from "node:fs";
 import path12 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
@@ -2910,6 +2910,7 @@ function registerDaemonShutdownSignals(onShutdown, proc = process) {
 }
 
 // src/state.ts
+import crypto5 from "node:crypto";
 import path10 from "node:path";
 
 // src/types.ts
@@ -3253,6 +3254,13 @@ var DEFAULT_WORKSPACE_KEY = "__default__";
 function normalizeWorkspaceKey(cwd) {
   const resolved = path10.resolve(cwd);
   return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+function toPublicWorkspaceId(internalKey) {
+  if (internalKey === DEFAULT_WORKSPACE_KEY) {
+    return DEFAULT_WORKSPACE_KEY;
+  }
+  const digest = crypto5.createHash("sha256").update(internalKey, "utf8").digest("hex");
+  return `ws_${digest.slice(0, 16)}`;
 }
 var STATUS_PRIORITY = {
   ["EXECUTING_TOOL" /* EXECUTING_TOOL */]: 4,
@@ -3782,21 +3790,35 @@ var PresenceStateMachine = class {
     delete snapshot.webhookUrl;
     return snapshot;
   }
+  findWorkspaceByPublicId(publicId) {
+    for (const workspace of this.workspaces.values()) {
+      if (toPublicWorkspaceId(workspace.key) === publicId) {
+        return workspace;
+      }
+    }
+    return void 0;
+  }
   /**
-   * Returns the filesystem cwd for a tracked non-default workspace key; undefined otherwise.
+   * Returns the filesystem cwd for a tracked non-default public workspace ID; undefined otherwise.
+   * Rejects raw filesystem paths and DEFAULT_WORKSPACE_KEY to avoid path-existence oracles.
    */
   getWorkspaceCwd(workspaceKey) {
     if (!workspaceKey || workspaceKey === DEFAULT_WORKSPACE_KEY) {
       return void 0;
     }
-    return this.workspaces.get(workspaceKey)?.cwd;
+    const workspace = this.findWorkspaceByPublicId(workspaceKey);
+    if (!workspace || workspace.key === DEFAULT_WORKSPACE_KEY) {
+      return void 0;
+    }
+    return workspace.cwd;
   }
   /**
-   * Invalidates cached `.agents/discord-rpc.json` overrides for one workspace or all workspaces.
+   * Invalidates cached `.agents/discord-rpc.json` overrides for one workspace (by opaque public ID
+   * or internal normalized key) or all workspaces.
    */
   invalidateWorkspaceConfigCache(workspaceKey) {
     if (workspaceKey !== void 0) {
-      const workspace = this.workspaces.get(workspaceKey);
+      const workspace = this.workspaces.get(workspaceKey) ?? this.findWorkspaceByPublicId(workspaceKey);
       if (workspace) {
         workspace.lastConfigFetchTime = 0;
         workspace.workspaceOverrides = void 0;
@@ -3816,6 +3838,7 @@ var PresenceStateMachine = class {
     const now = this.now();
     this.pruneStaleSubagents(now);
     const winningKey = this.getWinningWorkspace()?.workspace.key;
+    const publicWinningKey = winningKey !== void 0 ? toPublicWorkspaceId(winningKey) : void 0;
     const entries = [];
     for (const workspace of this.workspaces.values()) {
       const status = this.getWorkspaceStatus(workspace.key);
@@ -3840,9 +3863,10 @@ var PresenceStateMachine = class {
         failCount: rawBreaker.failCount,
         remainingMs: rawBreaker.remainingMs
       };
+      const publicKey = toPublicWorkspaceId(workspace.key);
       const item = {
-        key: workspace.key,
-        name: isDefault ? "Default Workspace" : workspace.gitInfo?.repoName || (workspace.cwd ? path10.basename(workspace.cwd) : workspace.key),
+        key: publicKey,
+        name: isDefault ? "Default Workspace" : workspace.gitInfo?.repoName || (workspace.cwd ? path10.basename(workspace.cwd) : publicKey),
         displayPath: isDefault ? "(default)" : sanitizeHomeDirPaths(workspace.cwd, homeDir),
         status,
         activeSubagents: this.countActiveSubagents(workspace.key),
@@ -3857,8 +3881,8 @@ var PresenceStateMachine = class {
       entries.push({ item, updatedAt: workspace.updatedAt });
     }
     entries.sort((a, b) => {
-      const aWin = a.item.key === winningKey ? 1 : 0;
-      const bWin = b.item.key === winningKey ? 1 : 0;
+      const aWin = a.item.key === publicWinningKey ? 1 : 0;
+      const bWin = b.item.key === publicWinningKey ? 1 : 0;
       if (aWin !== bWin) {
         return bWin - aWin;
       }
@@ -4368,7 +4392,7 @@ async function sendTestWebhook(webhookUrl, options) {
 }
 
 // src/web-ui-server.ts
-import crypto5 from "node:crypto";
+import crypto6 from "node:crypto";
 import fs9 from "node:fs";
 import http from "node:http";
 import path11 from "node:path";
@@ -5360,6 +5384,8 @@ html, body {
     let selectedWorkspaceKey = "";
     let selectedProfile = "balanced";
     let isConfigDirty = false;
+    let initialFormValues = null;
+    const dirtyKeys = new Set();
     let activeStartTimestamp = null;
     let inFlightState = false;
     let inFlightLogs = false;
@@ -5472,6 +5498,44 @@ html, body {
         }
     }
 
+    function readCurrentFormValues() {
+        const techRaw = el.cfgTechStackIcons.value;
+        const techVal = techRaw === "true" ? true : (techRaw === "false" ? false : "auto");
+        return {
+            privacyProfile: selectedProfile,
+            showRepoButton: Boolean(el.cfgShowRepoButton.checked),
+            showBranchUrl: Boolean(el.cfgShowBranchUrl.checked),
+            techStackIcons: techVal,
+            techStackIconSlot: el.cfgTechStackIconSlot.value === "large" ? "large" : "small",
+            customButtonLabel: el.cfgCustomButtonLabel.value.trim(),
+            customButtonUrl: el.cfgCustomButtonUrl.value.trim(),
+            idleTimeoutSeconds: el.cfgIdleTimeoutSeconds.value.trim(),
+            notifyMinSeconds: el.cfgNotifyMinSeconds.value.trim(),
+            logEnabled: Boolean(el.cfgLogEnabled.checked)
+        };
+    }
+
+    function clearDirtyState() {
+        dirtyKeys.clear();
+        setDirty(false);
+    }
+
+    function syncDirtyState() {
+        dirtyKeys.clear();
+        if (initialFormValues) {
+            const current = readCurrentFormValues();
+            const keys = selectedScope === "global"
+                ? Object.keys(current)
+                : Object.keys(current).filter((key) => key !== "logEnabled");
+            for (const key of keys) {
+                if (current[key] !== initialFormValues[key]) {
+                    dirtyKeys.add(key);
+                }
+            }
+        }
+        setDirty(dirtyKeys.size > 0);
+    }
+
     function setSelectedProfile(profile) {
         const normalized = (profile === "stealth" || profile === "balanced" || profile === "showcase")
             ? profile
@@ -5493,9 +5557,8 @@ html, body {
 
     function syncScopeSelect(snapshot) {
         const workspaces = Array.isArray(snapshot.workspaces) ? snapshot.workspaces : [];
-        const previousVal = selectedScope === "workspace" && selectedWorkspaceKey
-            ? "ws:" + selectedWorkspaceKey
-            : "global";
+        const wasWorkspaceScope = selectedScope === "workspace" && Boolean(selectedWorkspaceKey);
+        const previousVal = wasWorkspaceScope ? "ws:" + selectedWorkspaceKey : "global";
 
         const options = [];
         const globalOpt = document.createElement("option");
@@ -5519,11 +5582,13 @@ html, body {
 
         if (foundSelectedWs) {
             el.scopeSelect.value = previousVal;
-        } else {
-            selectedScope = "global";
-            selectedWorkspaceKey = "";
-            el.scopeSelect.value = "global";
+            return false;
         }
+
+        selectedScope = "global";
+        selectedWorkspaceKey = "";
+        el.scopeSelect.value = "global";
+        return wasWorkspaceScope;
     }
 
     function syncEnvBadges(snapshot) {
@@ -5595,6 +5660,8 @@ html, body {
         el.btnWebhookSave.disabled = !isGlobal;
         el.btnWebhookTest.disabled = !isGlobal;
         el.btnWebhookRemove.disabled = !isGlobal;
+
+        initialFormValues = readCurrentFormValues();
     }
 
     function renderPreview(snapshot) {
@@ -5746,9 +5813,13 @@ html, body {
         }
 
         renderPreview(snapshot);
-        syncScopeSelect(snapshot);
+        const workspaceDisappeared = syncScopeSelect(snapshot);
         syncEnvBadges(snapshot);
-        if (!isConfigDirty) {
+        if (workspaceDisappeared) {
+            clearDirtyState();
+            populateSettingsForm(snapshot);
+            setFeedback(el.configFeedback, "Active workspace closed; switched back to Global scope.", "");
+        } else if (!isConfigDirty) {
             populateSettingsForm(snapshot);
         } else {
             const isGlobal = selectedScope === "global";
@@ -5933,7 +6004,7 @@ html, body {
             selectedScope = "global";
             selectedWorkspaceKey = "";
         }
-        setDirty(false);
+        clearDirtyState();
         setFeedback(el.configFeedback, "", "");
         if (latestSnapshot) {
             populateSettingsForm(latestSnapshot);
@@ -5943,7 +6014,7 @@ html, body {
     for (const btn of el.profileButtons) {
         btn.addEventListener("click", () => {
             setSelectedProfile(btn.getAttribute("data-profile"));
-            setDirty(true);
+            syncDirtyState();
         });
     }
 
@@ -5959,12 +6030,12 @@ html, body {
         el.cfgLogEnabled
     ];
     for (const input of dirtyInputs) {
-        input.addEventListener("change", () => setDirty(true));
-        input.addEventListener("input", () => setDirty(true));
+        input.addEventListener("change", () => syncDirtyState());
+        input.addEventListener("input", () => syncDirtyState());
     }
 
     el.btnResetConfig.addEventListener("click", () => {
-        setDirty(false);
+        clearDirtyState();
         setFeedback(el.configFeedback, "Edits discarded", "");
         if (latestSnapshot) {
             populateSettingsForm(latestSnapshot);
@@ -5972,46 +6043,67 @@ html, body {
     });
 
     el.btnSaveConfig.addEventListener("click", async () => {
-        const idleSec = Number.parseInt(el.cfgIdleTimeoutSeconds.value, 10);
-        const notifySec = Number.parseInt(el.cfgNotifyMinSeconds.value, 10);
-        if (!Number.isInteger(idleSec) || idleSec <= 0) {
-            setFeedback(el.configFeedback, "idleTimeoutSeconds must be a positive integer", "error");
-            return;
-        }
-        if (!Number.isInteger(notifySec) || notifySec <= 0) {
-            setFeedback(el.configFeedback, "notifyMinSeconds must be a positive integer", "error");
+        syncDirtyState();
+        if (dirtyKeys.size === 0) {
+            setFeedback(el.configFeedback, "No changes to save.", "");
             return;
         }
 
-        const techRaw = el.cfgTechStackIcons.value;
-        const techVal = techRaw === "true" ? true : (techRaw === "false" ? false : "auto");
-        const updates = {
-            privacyProfile: selectedProfile,
-            privacyMode: selectedProfile === "stealth",
-            showRepoButton: Boolean(el.cfgShowRepoButton.checked),
-            showBranchUrl: Boolean(el.cfgShowBranchUrl.checked),
-            techStackIcons: techVal,
-            techStackIconSlot: el.cfgTechStackIconSlot.value === "large" ? "large" : "small",
-            idleTimeoutSeconds: idleSec,
-            notifyMinSeconds: notifySec
-        };
+        const updates = {};
         const removeKeys = [];
 
-        const customLabel = el.cfgCustomButtonLabel.value.trim();
-        if (customLabel) {
-            updates.customButtonLabel = customLabel;
-        } else {
-            removeKeys.push("customButtonLabel");
+        if (dirtyKeys.has("privacyProfile")) {
+            updates.privacyProfile = selectedProfile;
+            updates.privacyMode = selectedProfile === "stealth";
         }
-
-        const customUrl = el.cfgCustomButtonUrl.value.trim();
-        if (customUrl) {
-            updates.customButtonUrl = customUrl;
-        } else {
-            removeKeys.push("customButtonUrl");
+        if (dirtyKeys.has("showRepoButton")) {
+            updates.showRepoButton = Boolean(el.cfgShowRepoButton.checked);
         }
-
-        if (selectedScope === "global") {
+        if (dirtyKeys.has("showBranchUrl")) {
+            updates.showBranchUrl = Boolean(el.cfgShowBranchUrl.checked);
+        }
+        if (dirtyKeys.has("techStackIcons")) {
+            const techRaw = el.cfgTechStackIcons.value;
+            updates.techStackIcons = techRaw === "true" ? true : (techRaw === "false" ? false : "auto");
+        }
+        if (dirtyKeys.has("techStackIconSlot")) {
+            updates.techStackIconSlot = el.cfgTechStackIconSlot.value === "large" ? "large" : "small";
+        }
+        if (dirtyKeys.has("idleTimeoutSeconds")) {
+            const rawIdle = el.cfgIdleTimeoutSeconds.value.trim();
+            const idleSec = /^\\d+$/.test(rawIdle) ? Number.parseInt(rawIdle, 10) : NaN;
+            if (!Number.isInteger(idleSec) || idleSec <= 0) {
+                setFeedback(el.configFeedback, "idleTimeoutSeconds must be a positive integer", "error");
+                return;
+            }
+            updates.idleTimeoutSeconds = idleSec;
+        }
+        if (dirtyKeys.has("notifyMinSeconds")) {
+            const rawNotify = el.cfgNotifyMinSeconds.value.trim();
+            const notifySec = /^\\d+$/.test(rawNotify) ? Number.parseInt(rawNotify, 10) : NaN;
+            if (!Number.isInteger(notifySec) || notifySec <= 0) {
+                setFeedback(el.configFeedback, "notifyMinSeconds must be a positive integer", "error");
+                return;
+            }
+            updates.notifyMinSeconds = notifySec;
+        }
+        if (dirtyKeys.has("customButtonLabel")) {
+            const customLabel = el.cfgCustomButtonLabel.value.trim();
+            if (customLabel) {
+                updates.customButtonLabel = customLabel;
+            } else {
+                removeKeys.push("customButtonLabel");
+            }
+        }
+        if (dirtyKeys.has("customButtonUrl")) {
+            const customUrl = el.cfgCustomButtonUrl.value.trim();
+            if (customUrl) {
+                updates.customButtonUrl = customUrl;
+            } else {
+                removeKeys.push("customButtonUrl");
+            }
+        }
+        if (selectedScope === "global" && dirtyKeys.has("logEnabled")) {
             updates.logEnabled = Boolean(el.cfgLogEnabled.checked);
         }
 
@@ -6030,7 +6122,7 @@ html, body {
         setFeedback(el.configFeedback, "Saving configuration...", "");
         try {
             const result = await apiPost("api/config", payload);
-            setDirty(false);
+            clearDirtyState();
             setFeedback(el.configFeedback, "Configuration saved", "ok");
             if (result && result.state) {
                 renderSnapshot(result.state);
@@ -6177,11 +6269,25 @@ function sanitizeControlCenterSnapshot(snapshot) {
   const daemon = {
     ...snapshot.daemon,
     ipcPath: redactText(snapshot.daemon.ipcPath),
-    ...snapshot.daemon.connectedPipe !== void 0 ? { connectedPipe: redactText(snapshot.daemon.connectedPipe) } : {}
+    ...snapshot.daemon.connectedPipe !== void 0 ? { connectedPipe: redactText(snapshot.daemon.connectedPipe) } : {},
+    ...snapshot.daemon.currentDetails !== void 0 ? { currentDetails: redactText(snapshot.daemon.currentDetails) } : {},
+    ...snapshot.daemon.currentState !== void 0 ? { currentState: redactText(snapshot.daemon.currentState) } : {}
   };
+  const preview = snapshot.preview ? {
+    ...snapshot.preview,
+    ...snapshot.preview.details !== void 0 ? { details: redactText(snapshot.preview.details) } : {},
+    ...snapshot.preview.state !== void 0 ? { state: redactText(snapshot.preview.state) } : {}
+  } : null;
+  const workspaces = Array.isArray(snapshot.workspaces) ? snapshot.workspaces.map((ws) => ({
+    ...ws,
+    displayPath: redactText(ws.displayPath),
+    workspaceOverrides: stripWebhookUrl(ws.workspaceOverrides ?? {})
+  })) : snapshot.workspaces;
   return {
     ...snapshot,
     daemon,
+    preview,
+    workspaces,
     globalConfig: stripWebhookUrl(snapshot.globalConfig),
     effectiveConfig: stripWebhookUrl(snapshot.effectiveConfig)
   };
@@ -6237,7 +6343,7 @@ var WebUiServer = class {
     this.assetsDir = path11.resolve(options.assetsDir);
     this.handler = options.handler;
     this.onWarning = options.onWarning;
-    this.csrfToken = typeof options.csrfToken === "string" && options.csrfToken.length > 0 ? options.csrfToken : crypto5.randomBytes(32).toString("hex");
+    this.csrfToken = typeof options.csrfToken === "string" && options.csrfToken.length > 0 ? options.csrfToken : crypto6.randomBytes(32).toString("hex");
   }
   get port() {
     return this.boundPort;
@@ -6367,7 +6473,7 @@ var WebUiServer = class {
     if (provided.length !== expected.length) {
       return false;
     }
-    return crypto5.timingSafeEqual(provided, expected);
+    return crypto6.timingSafeEqual(provided, expected);
   }
   readBody(req) {
     const rawContentLength = req.headers["content-length"];
@@ -6600,7 +6706,7 @@ var WebUiServer = class {
     }
     const result = this.handler.saveConfigFromUi(parsed);
     if (!result.ok) {
-      this.sendJson(res, result.status, { ok: false, error: result.error });
+      this.sendJson(res, result.status, { ok: false, error: redactText(result.error) });
       return;
     }
     this.sendJson(res, 200, {
@@ -7258,7 +7364,7 @@ var RpcDaemon = class {
     if (!webhookUrl || this.isStopping) {
       return;
     }
-    const urlHash = crypto6.createHash("sha256").update(webhookUrl, "utf8").digest("hex");
+    const urlHash = crypto7.createHash("sha256").update(webhookUrl, "utf8").digest("hex");
     const shortHash = urlHash.slice(0, 12);
     const breaker = this.getWebhookBreaker(urlHash);
     if (!breaker.canAttempt()) {

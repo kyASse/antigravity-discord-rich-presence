@@ -11,7 +11,7 @@ In `v1.6.0`, the plugin ran exclusively headless (`has_web_ui: false`), requirin
 
 1. **Unified Sidecar Web UI Architecture:**
    - [`sidecars/daemon/sidecar.json`](../../sidecars/daemon/sidecar.json) declares `"has_web_ui": true` and configures `ui_config.views[0]` with `"entrypoint": "SIDECAR_UI_ENTRYPOINT_AUX_PANE"`, `"path": "/"`, and `"title": "Discord Presence"`.
-   - [`src/daemon.ts`](../../src/daemon.ts) parses `ANTIGRAVITY_SIDECAR_WEB_PORT` strictly as a decimal integer in `1..65535` (or binds ephemeral port `0` when sidecar Web UI is enabled without an explicit port) and hosts [`WebUiServer`](../../src/web-ui-server.ts) (`L2`), serving a self-contained HTML/CSS/JS control center rendered by [`src/web-ui-html.ts`](../../src/web-ui-html.ts) (`L1`) with zero external runtime dependencies.
+   - [`src/daemon.ts`](../../src/daemon.ts) parses `ANTIGRAVITY_SIDECAR_WEB_PORT` strictly as a decimal integer in `1..65535` (ephemeral port `0` only applies when `DaemonOptions.webUiPort: 0` is explicitly passed, not when `ANTIGRAVITY_SIDECAR_WEB_PORT` is unset in `runStandaloneDaemon()`) and hosts [`WebUiServer`](../../src/web-ui-server.ts) (`L2`), serving a self-contained HTML/CSS/JS control center rendered by [`src/web-ui-html.ts`](../../src/web-ui-html.ts) (`L1`) with zero external runtime dependencies.
    - All client-side asset and API requests use relative, proxy-safe paths (`assets/<key>.png`, `api/state`, `api/logs`, `api/config`, `api/actions/reconnect`, `api/actions/clear`, `api/actions/test-webhook`) so requests work seamlessly through Antigravity's sidecar webview proxy as well as direct loopback access.
 
 2. **Strict Loopback & Browser-Threat Hardening:**

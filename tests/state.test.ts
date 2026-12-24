@@ -4,7 +4,12 @@ import path from "node:path";
 import fs from "node:fs";
 import os from "node:os";
 import { execFileSync } from "node:child_process";
-import { DEFAULT_WORKSPACE_KEY, PresenceStateMachine, normalizeWorkspaceKey } from "../src/state";
+import {
+    DEFAULT_WORKSPACE_KEY,
+    PresenceStateMachine,
+    normalizeWorkspaceKey,
+    toPublicWorkspaceId
+} from "../src/state";
 import { PresenceStatus, DEFAULT_CONFIG, type CompletedTurnSummary } from "../src/types";
 import type { GitInfoResult } from "../src/git";
 
@@ -2015,7 +2020,8 @@ describe("Presence State Machine", () => {
 
             const snapshots = sm.getControlCenterWorkspaceSnapshots(fakeHome);
             assert.equal(snapshots.length, 3);
-            assert.equal(snapshots[0].key, normalizeWorkspaceKey(dirB));
+            assert.equal(snapshots[0].key, toPublicWorkspaceId(normalizeWorkspaceKey(dirB)));
+            assert.match(snapshots[0].key, /^ws_[0-9a-f]{16}$/);
             assert.equal(snapshots[0].name, "beta-repo");
             assert.equal(snapshots[0].branch, "feat/ui");
             assert.equal(snapshots[0].status, PresenceStatus.EXECUTING_TOOL);
@@ -2028,7 +2034,8 @@ describe("Presence State Machine", () => {
             assert.ok(!snapshots[0].displayPath.includes(fakeHome));
 
             // Second is gamma-bad (most-recently-updated non-winner: updatedAt = 102_000)
-            assert.equal(snapshots[1].key, normalizeWorkspaceKey(dirC));
+            assert.equal(snapshots[1].key, toPublicWorkspaceId(normalizeWorkspaceKey(dirC)));
+            assert.match(snapshots[1].key, /^ws_[0-9a-f]{16}$/);
             assert.equal(snapshots[1].name, "gamma-bad");
             assert.equal(snapshots[1].hasWorkspaceConfig, false);
             assert.deepEqual(snapshots[1].workspaceOverrides, {});
@@ -2037,7 +2044,8 @@ describe("Presence State Machine", () => {
             assert.equal(snapshots[1].branch, undefined);
 
             // Third is alpha-app (updatedAt = 100_000)
-            assert.equal(snapshots[2].key, normalizeWorkspaceKey(dirA));
+            assert.equal(snapshots[2].key, toPublicWorkspaceId(normalizeWorkspaceKey(dirA)));
+            assert.match(snapshots[2].key, /^ws_[0-9a-f]{16}$/);
             assert.equal(snapshots[2].name, "alpha-repo");
             assert.equal(snapshots[2].branch, "main");
             assert.equal(snapshots[2].status, PresenceStatus.THINKING);
@@ -2050,8 +2058,26 @@ describe("Presence State Machine", () => {
                 idleTimeoutSeconds: 45
             });
 
+            for (const [snap, folder] of [
+                [snapshots[0], "beta-app"],
+                [snapshots[1], "gamma-bad"],
+                [snapshots[2], "alpha-app"]
+            ] as const) {
+                assert.equal(snap.key.toLowerCase().includes(folder), false);
+                assert.equal(snap.key.includes("/"), false);
+                assert.equal(snap.key.includes("\\"), false);
+            }
+
             const serialized = JSON.stringify(snapshots);
-            assert.ok(!serialized.includes(fakeHome));
+            const lowerSerialized = serialized.toLowerCase();
+            for (const variant of new Set([
+                fakeHome,
+                fakeHome.replace(/\\/g, "/"),
+                fakeHome.replace(/\//g, "\\"),
+                JSON.stringify(fakeHome).slice(1, -1)
+            ])) {
+                assert.ok(!lowerSerialized.includes(variant.toLowerCase()), `Leaked fakeHome variant: ${variant}`);
+            }
             assert.ok(!serialized.includes("ws-secret"));
             assert.ok(!serialized.includes("global-secret"));
 
@@ -2102,10 +2128,19 @@ describe("Presence State Machine", () => {
             sm.invalidateWorkspaceConfigCache(normalizeWorkspaceKey(dirB));
             assert.equal(sm.getActiveIdleTimeoutSeconds(), 60);
 
-            // Invalidating dirA refreshes immediately
+            // Invalidating dirA by internal normalized key refreshes immediately
             sm.invalidateWorkspaceConfigCache(normalizeWorkspaceKey(dirA));
             assert.equal(sm.getActiveIdleTimeoutSeconds(), 15);
             assert.equal(sm.getCurrentActivity()?.details, "Working in Antigravity");
+
+            // Invalidating dirA by opaque public ID also refreshes immediately
+            fs.writeFileSync(
+                path.join(dirA, ".agents", "discord-rpc.json"),
+                JSON.stringify({ privacyProfile: "showcase", idleTimeoutSeconds: 77 }),
+                "utf-8"
+            );
+            sm.invalidateWorkspaceConfigCache(toPublicWorkspaceId(normalizeWorkspaceKey(dirA)));
+            assert.equal(sm.getActiveIdleTimeoutSeconds(), 77);
 
             // Invalidating all workspaces refreshes again
             fs.writeFileSync(
@@ -2167,15 +2202,18 @@ describe("Presence State Machine", () => {
             });
             assert.equal("webhookUrl" in snap2, false);
 
-            // getWorkspaceCwd returns cwd only for tracked non-default keys
+            // getWorkspaceCwd returns cwd only for tracked non-default opaque public IDs
+            const wsPublicId = toPublicWorkspaceId(normalizeWorkspaceKey(wsDir));
             assert.equal(sm.getWorkspaceCwd(DEFAULT_WORKSPACE_KEY), undefined);
             assert.equal(sm.getWorkspaceCwd(normalizeWorkspaceKey(wsDir)), undefined);
+            assert.equal(sm.getWorkspaceCwd(wsPublicId), undefined);
 
             await sm.handleHook({ event: "PreInvocation", conversationId: "c-default" });
             assert.equal(sm.getWorkspaceCwd(DEFAULT_WORKSPACE_KEY), undefined);
 
             await sm.handleHook({ event: "PreInvocation", conversationId: "c-ws", cwd: wsDir });
-            assert.equal(sm.getWorkspaceCwd(normalizeWorkspaceKey(wsDir)), path.resolve(wsDir));
+            assert.equal(sm.getWorkspaceCwd(normalizeWorkspaceKey(wsDir)), undefined);
+            assert.equal(sm.getWorkspaceCwd(wsPublicId), path.resolve(wsDir));
         } finally {
             fs.rmSync(wsDir, { recursive: true, force: true });
         }

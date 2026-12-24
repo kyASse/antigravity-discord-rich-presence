@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import path from "node:path";
 import {
     PresenceStatus,
@@ -43,6 +44,18 @@ export const DEFAULT_WORKSPACE_KEY = "__default__";
 export function normalizeWorkspaceKey(cwd: string): string {
     const resolved = path.resolve(cwd);
     return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
+/**
+ * Converts an internal normalized workspace key into a stable, opaque public identifier
+ * safe for HTTP Control Center snapshots. Keeps DEFAULT_WORKSPACE_KEY unchanged.
+ */
+export function toPublicWorkspaceId(internalKey: string): string {
+    if (internalKey === DEFAULT_WORKSPACE_KEY) {
+        return DEFAULT_WORKSPACE_KEY;
+    }
+    const digest = crypto.createHash("sha256").update(internalKey, "utf8").digest("hex");
+    return `ws_${digest.slice(0, 16)}`;
 }
 
 export interface PresenceStateMachineOptions {
@@ -756,22 +769,38 @@ export class PresenceStateMachine {
         return snapshot;
     }
 
+    private findWorkspaceByPublicId(publicId: string): WorkspaceContext | undefined {
+        for (const workspace of this.workspaces.values()) {
+            if (toPublicWorkspaceId(workspace.key) === publicId) {
+                return workspace;
+            }
+        }
+        return undefined;
+    }
+
     /**
-     * Returns the filesystem cwd for a tracked non-default workspace key; undefined otherwise.
+     * Returns the filesystem cwd for a tracked non-default public workspace ID; undefined otherwise.
+     * Rejects raw filesystem paths and DEFAULT_WORKSPACE_KEY to avoid path-existence oracles.
      */
     public getWorkspaceCwd(workspaceKey: string): string | undefined {
         if (!workspaceKey || workspaceKey === DEFAULT_WORKSPACE_KEY) {
             return undefined;
         }
-        return this.workspaces.get(workspaceKey)?.cwd;
+        const workspace = this.findWorkspaceByPublicId(workspaceKey);
+        if (!workspace || workspace.key === DEFAULT_WORKSPACE_KEY) {
+            return undefined;
+        }
+        return workspace.cwd;
     }
 
     /**
-     * Invalidates cached `.agents/discord-rpc.json` overrides for one workspace or all workspaces.
+     * Invalidates cached `.agents/discord-rpc.json` overrides for one workspace (by opaque public ID
+     * or internal normalized key) or all workspaces.
      */
     public invalidateWorkspaceConfigCache(workspaceKey?: string): void {
         if (workspaceKey !== undefined) {
-            const workspace = this.workspaces.get(workspaceKey);
+            const workspace =
+                this.workspaces.get(workspaceKey) ?? this.findWorkspaceByPublicId(workspaceKey);
             if (workspace) {
                 workspace.lastConfigFetchTime = 0;
                 workspace.workspaceOverrides = undefined;
@@ -793,6 +822,8 @@ export class PresenceStateMachine {
         const now = this.now();
         this.pruneStaleSubagents(now);
         const winningKey = this.getWinningWorkspace()?.workspace.key;
+        const publicWinningKey =
+            winningKey !== undefined ? toPublicWorkspaceId(winningKey) : undefined;
 
         const entries: Array<{ item: WorkspaceSummaryItem; updatedAt: number }> = [];
         for (const workspace of this.workspaces.values()) {
@@ -822,12 +853,13 @@ export class PresenceStateMachine {
                 remainingMs: rawBreaker.remainingMs
             };
 
+            const publicKey = toPublicWorkspaceId(workspace.key);
             const item: WorkspaceSummaryItem = {
-                key: workspace.key,
+                key: publicKey,
                 name: isDefault
                     ? "Default Workspace"
                     : workspace.gitInfo?.repoName ||
-                      (workspace.cwd ? path.basename(workspace.cwd) : workspace.key),
+                      (workspace.cwd ? path.basename(workspace.cwd) : publicKey),
                 displayPath: isDefault ? "(default)" : sanitizeHomeDirPaths(workspace.cwd, homeDir),
                 status,
                 activeSubagents: this.countActiveSubagents(workspace.key),
@@ -845,8 +877,8 @@ export class PresenceStateMachine {
         }
 
         entries.sort((a, b) => {
-            const aWin = a.item.key === winningKey ? 1 : 0;
-            const bWin = b.item.key === winningKey ? 1 : 0;
+            const aWin = a.item.key === publicWinningKey ? 1 : 0;
+            const bWin = b.item.key === publicWinningKey ? 1 : 0;
             if (aWin !== bWin) {
                 return bWin - aWin;
             }
