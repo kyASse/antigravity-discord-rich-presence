@@ -9,6 +9,8 @@ export const DAEMON_LOG_MAX_BYTES = 524_288; // 512 KB
 const LOG_FILE_MODE = 0o600;
 const BUFFER_FLUSH_DELAY_MS = 120;
 const BUFFER_FLUSH_BYTES = 4096;
+const DEFAULT_MAX_RECENT_LINES = 200;
+const PRE_SEED_TAIL_BYTES = 65_536;
 
 export type LogLevel = "INFO" | "WARN" | "ERROR";
 
@@ -21,6 +23,7 @@ export interface DaemonLoggerOptions {
     silent?: boolean;
     maxBytes?: number;
     homeDir?: string;
+    maxRecentLines?: number;
 }
 
 const activeLoggerRefs = new Set<WeakRef<DaemonLogger>>();
@@ -83,8 +86,10 @@ export class DaemonLogger {
     private readonly logFile: string;
     private readonly maxBytes: number;
     private readonly homeDir: string;
+    private readonly maxRecentLines: number;
     private silent: boolean;
 
+    private recentLines: string[] = [];
     private pendingLines: string[] = [];
     private pendingBytes = 0;
     private flushTimer: ReturnType<typeof setTimeout> | null = null;
@@ -106,8 +111,34 @@ export class DaemonLogger {
                 ? Math.trunc(options.maxBytes)
                 : DAEMON_LOG_MAX_BYTES;
         this.homeDir = options.homeDir ?? os.homedir();
+        this.maxRecentLines =
+            typeof options.maxRecentLines === "number" &&
+            Number.isFinite(options.maxRecentLines) &&
+            options.maxRecentLines >= 1
+                ? Math.trunc(options.maxRecentLines)
+                : DEFAULT_MAX_RECENT_LINES;
 
+        this.preSeedRecentLines();
         registerExitFlush(this);
+    }
+
+    /**
+     * Returns recent redacted log lines from the in-memory ring buffer (oldest -> newest).
+     * When `limit` is provided, clamps it to `1..maxRecentLines`.
+     */
+    getRecentLines(limit?: number): string[] {
+        if (this.recentLines.length === 0) {
+            return [];
+        }
+        if (limit === undefined) {
+            return this.recentLines.slice();
+        }
+        const normalized = Number.isFinite(limit) ? Math.trunc(limit) : this.maxRecentLines;
+        const clamped = Math.min(this.maxRecentLines, Math.max(1, normalized));
+        if (clamped >= this.recentLines.length) {
+            return this.recentLines.slice();
+        }
+        return this.recentLines.slice(this.recentLines.length - clamped);
     }
 
     setSilent(silent: boolean): void {
@@ -136,8 +167,11 @@ export class DaemonLogger {
         }
 
         const sanitized = sanitizeLogLine(String(msg ?? ""), this.homeDir);
-        const line = `[${new Date().toISOString()}] [${level}] ${sanitized}\n`;
+        const formatted = `[${new Date().toISOString()}] [${level}] ${sanitized}`;
+        const line = `${formatted}\n`;
         const lineBytes = Buffer.byteLength(line, "utf8");
+
+        this.pushRecentLine(formatted);
 
         const isColdFirstLine = this.lastLogAt === 0;
         const shouldSync =
@@ -250,6 +284,76 @@ export class DaemonLogger {
             this.flushingPromise = null;
         });
         await this.flushingPromise;
+    }
+
+    private pushRecentLine(line: string): void {
+        this.recentLines.push(line);
+        if (this.recentLines.length > this.maxRecentLines) {
+            this.recentLines.splice(0, this.recentLines.length - this.maxRecentLines);
+        }
+    }
+
+    private preSeedRecentLines(): void {
+        let fd: number | undefined;
+        try {
+            assertNoSymlinkInChainSync(this.logFile, { expectDir: false });
+            fd = fs.openSync(this.logFile, "r");
+            const stats = fs.fstatSync(fd);
+            if (stats.isSymbolicLink() || !stats.isFile() || stats.nlink > 1 || stats.size <= 0) {
+                return;
+            }
+
+            const readSize = Math.min(stats.size, PRE_SEED_TAIL_BYTES);
+            const offset = stats.size - readSize;
+            const buf = Buffer.allocUnsafe(readSize);
+            let bytesReadTotal = 0;
+            while (bytesReadTotal < readSize) {
+                const read = fs.readSync(
+                    fd,
+                    buf,
+                    bytesReadTotal,
+                    readSize - bytesReadTotal,
+                    offset + bytesReadTotal
+                );
+                if (read <= 0) {
+                    break;
+                }
+                bytesReadTotal += read;
+            }
+
+            let text = buf.subarray(0, bytesReadTotal).toString("utf8");
+            if (offset > 0) {
+                const firstNewline = text.indexOf("\n");
+                if (firstNewline === -1) {
+                    return;
+                }
+                text = text.slice(firstNewline + 1);
+            } else {
+                text = text.replace(/^\uFEFF/, "");
+            }
+
+            const seeded: string[] = [];
+            for (const rawLine of text.split(/\r?\n/)) {
+                if (rawLine.length === 0) {
+                    continue;
+                }
+                seeded.push(sanitizeLogLine(rawLine, this.homeDir));
+            }
+            this.recentLines =
+                seeded.length > this.maxRecentLines
+                    ? seeded.slice(seeded.length - this.maxRecentLines)
+                    : seeded;
+        } catch {
+            // Fail silently on missing, symlinked, or unreadable log files.
+        } finally {
+            if (fd !== undefined) {
+                try {
+                    fs.closeSync(fd);
+                } catch {
+                    // Ignore close errors.
+                }
+            }
+        }
     }
 
     private prepareAppendSync(payloadBytes: number): boolean {

@@ -4,16 +4,19 @@ import {
     DEFAULT_CONFIG,
     DEFAULT_SUBAGENT_TTL_MS,
     resolveEffectivePrivacyProfile,
+    type BreakerHealthSummary,
     type CompletedTurnSummary,
     type HookPayload,
     type PresenceActivity,
     type PluginConfig,
     type PrivacyProfile,
-    type StateStatusSnapshot
+    type StateStatusSnapshot,
+    type WorkspaceSummaryItem
 } from "./types.js";
 import {
     getWorkspaceConfigPath,
     loadConfigFile,
+    loadConfigFileStrict,
     parseConfigOverridesFromEnv,
     toPluginOverrides,
     toWorkspaceOverrides
@@ -21,6 +24,7 @@ import {
 import {
     isSensitiveFilename,
     mapToolToAction,
+    sanitizeHomeDirPaths,
     truncateRpcText,
     validateRpcButtonUrl
 } from "./sanitizer.js";
@@ -97,6 +101,7 @@ const STATUS_PRIORITY: Record<PresenceStatus, number> = {
 export class PresenceStateMachine {
     public readonly config: PluginConfig;
     private baseConfig: PluginConfig;
+    private globalOverrides: Partial<PluginConfig>;
     private readonly envOverrides: Partial<PluginConfig>;
     private readonly enableWorkspaceConfig: boolean;
     private readonly configCacheTtlMs: number;
@@ -113,6 +118,9 @@ export class PresenceStateMachine {
     private readonly largeImageText = "Antigravity";
 
     constructor(config: PluginConfig = DEFAULT_CONFIG, options: PresenceStateMachineOptions = {}) {
+        this.globalOverrides = options.globalConfig
+            ? { ...toPluginOverrides(options.globalConfig) }
+            : {};
         this.baseConfig = options.globalConfig
             ? { ...DEFAULT_CONFIG, clientId: config.clientId, ...options.globalConfig }
             : { ...config };
@@ -143,6 +151,7 @@ export class PresenceStateMachine {
         }
 
         const startupClientId = this.baseConfig.clientId;
+        this.globalOverrides = { ...nextOverrides };
         this.baseConfig = {
             ...DEFAULT_CONFIG,
             ...nextOverrides,
@@ -729,6 +738,125 @@ export class PresenceStateMachine {
      */
     public getEffectiveWebhookUrl(): string | undefined {
         return (this.envOverrides.webhookUrl ?? this.baseConfig.webhookUrl)?.trim() || undefined;
+    }
+
+    /**
+     * Returns sorted configuration keys currently overridden by environment variables (never values).
+     */
+    public getEnvOverriddenKeys(): string[] {
+        return Object.keys(this.envOverrides).sort();
+    }
+
+    /**
+     * Returns a shallow copy of tracked global config overrides with `webhookUrl` omitted.
+     */
+    public getGlobalConfigSnapshot(): Partial<PluginConfig> {
+        const snapshot: Partial<PluginConfig> = { ...this.globalOverrides };
+        delete snapshot.webhookUrl;
+        return snapshot;
+    }
+
+    /**
+     * Returns the filesystem cwd for a tracked non-default workspace key; undefined otherwise.
+     */
+    public getWorkspaceCwd(workspaceKey: string): string | undefined {
+        if (!workspaceKey || workspaceKey === DEFAULT_WORKSPACE_KEY) {
+            return undefined;
+        }
+        return this.workspaces.get(workspaceKey)?.cwd;
+    }
+
+    /**
+     * Invalidates cached `.agents/discord-rpc.json` overrides for one workspace or all workspaces.
+     */
+    public invalidateWorkspaceConfigCache(workspaceKey?: string): void {
+        if (workspaceKey !== undefined) {
+            const workspace = this.workspaces.get(workspaceKey);
+            if (workspace) {
+                workspace.lastConfigFetchTime = 0;
+                workspace.workspaceOverrides = undefined;
+            }
+            return;
+        }
+
+        for (const workspace of this.workspaces.values()) {
+            workspace.lastConfigFetchTime = 0;
+            workspace.workspaceOverrides = undefined;
+        }
+    }
+
+    /**
+     * Returns redacted, winning-first workspace summaries for Control Center snapshots.
+     * Excludes DEFAULT_WORKSPACE_KEY unless it has active non-STOPPED sessions.
+     */
+    public getControlCenterWorkspaceSnapshots(homeDir?: string): WorkspaceSummaryItem[] {
+        const now = this.now();
+        this.pruneStaleSubagents(now);
+        const winningKey = this.getWinningWorkspace()?.workspace.key;
+
+        const entries: Array<{ item: WorkspaceSummaryItem; updatedAt: number }> = [];
+        for (const workspace of this.workspaces.values()) {
+            const status = this.getWorkspaceStatus(workspace.key);
+            const isDefault = workspace.key === DEFAULT_WORKSPACE_KEY;
+            if (isDefault && status === PresenceStatus.STOPPED) {
+                continue;
+            }
+
+            const effectiveConfig = this.getEffectiveConfig(workspace, now);
+            const effectivePrivacyProfile = resolveEffectivePrivacyProfile(effectiveConfig);
+
+            let hasWorkspaceConfig = false;
+            let workspaceOverrides: Partial<PluginConfig> = {};
+            if (!isDefault) {
+                const strictConfig = loadConfigFileStrict(getWorkspaceConfigPath(workspace.cwd));
+                hasWorkspaceConfig = strictConfig.ok;
+                if (strictConfig.ok) {
+                    workspaceOverrides = toWorkspaceOverrides(strictConfig.overrides);
+                }
+            }
+
+            const rawBreaker = workspace.gitBreaker.getSnapshot();
+            const gitBreaker: BreakerHealthSummary = {
+                open: rawBreaker.open,
+                failCount: rawBreaker.failCount,
+                remainingMs: rawBreaker.remainingMs
+            };
+
+            const item: WorkspaceSummaryItem = {
+                key: workspace.key,
+                name: isDefault
+                    ? "Default Workspace"
+                    : workspace.gitInfo?.repoName ||
+                      (workspace.cwd ? path.basename(workspace.cwd) : workspace.key),
+                displayPath: isDefault ? "(default)" : sanitizeHomeDirPaths(workspace.cwd, homeDir),
+                status,
+                activeSubagents: this.countActiveSubagents(workspace.key),
+                effectivePrivacyProfile,
+                hasWorkspaceConfig,
+                workspaceOverrides,
+                gitBreaker
+            };
+
+            if (workspace.gitInfo?.branch) {
+                item.branch = workspace.gitInfo.branch;
+            }
+
+            entries.push({ item, updatedAt: workspace.updatedAt });
+        }
+
+        entries.sort((a, b) => {
+            const aWin = a.item.key === winningKey ? 1 : 0;
+            const bWin = b.item.key === winningKey ? 1 : 0;
+            if (aWin !== bWin) {
+                return bWin - aWin;
+            }
+            if (b.updatedAt !== a.updatedAt) {
+                return b.updatedAt - a.updatedAt;
+            }
+            return a.item.key.localeCompare(b.item.key);
+        });
+
+        return entries.map((entry) => entry.item);
     }
 
     /**

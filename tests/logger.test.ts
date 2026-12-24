@@ -295,4 +295,137 @@ describe("logger", () => {
             fs.rmSync(tmpRoot, { recursive: true, force: true });
         }
     });
+
+    it("buffers redacted lines in an in-memory ring buffer immediately before async disk flush and clamps limit", async () => {
+        const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "agy-logger-ring-"));
+        try {
+            const logFile = path.join(tmpRoot, "daemon.log");
+            const fakeHome = process.platform === "win32" ? "C:\\Users\\bob" : "/home/bob";
+            const logger = new DaemonLogger({ logFile, homeDir: fakeHome, maxRecentLines: 3 });
+
+            // Cold first line sync-flushes; subsequent INFO lines stay buffered in memory only until flush
+            logger.info(`[boot] start at ${fakeHome}\\work`);
+            logger.info("event two https://discord.com/api/webhooks/111/secretTok");
+            logger.info("event three");
+
+            const beforeFlushDisk = fs.readFileSync(logFile, "utf8");
+            assert.ok(!beforeFlushDisk.includes("event two"));
+            assert.ok(!beforeFlushDisk.includes("event three"));
+
+            const ringBeforeFlush = logger.getRecentLines();
+            assert.equal(ringBeforeFlush.length, 3);
+            assert.match(ringBeforeFlush[0], /\[INFO\] \[boot\] start at <USER_HOME>\\work$/);
+            assert.ok(!ringBeforeFlush[0].includes(fakeHome));
+            assert.ok(!ringBeforeFlush[1].includes("secretTok"));
+            assert.ok(ringBeforeFlush[1].includes("https://discord.com/api/webhooks/***/***"));
+            assert.match(ringBeforeFlush[2], /\[INFO\] event three$/);
+
+            // Evicts oldest when exceeding maxRecentLines
+            logger.info("event four");
+            const capped = logger.getRecentLines();
+            assert.equal(capped.length, 3);
+            assert.match(capped[0], /event two/);
+            assert.match(capped[1], /event three/);
+            assert.match(capped[2], /event four/);
+
+            // Clamps limit to 1..maxRecentLines
+            assert.equal(logger.getRecentLines(0).length, 1);
+            assert.match(logger.getRecentLines(0)[0], /event four/);
+            assert.equal(logger.getRecentLines(-10).length, 1);
+            assert.equal(logger.getRecentLines(2).length, 2);
+            assert.match(logger.getRecentLines(2)[0], /event three/);
+            assert.match(logger.getRecentLines(2)[1], /event four/);
+            assert.equal(logger.getRecentLines(999).length, 3);
+            assert.equal(logger.getRecentLines(Number.NaN).length, 3);
+
+            // Returned array is a defensive copy
+            capped.push("mutated");
+            assert.equal(logger.getRecentLines().length, 3);
+
+            // Silent mode does not append new lines to ring buffer
+            logger.setSilent(true);
+            logger.info("hidden event five");
+            assert.equal(logger.getRecentLines().length, 3);
+            assert.match(logger.getRecentLines()[2], /event four/);
+
+            await logger.flushAsync();
+        } finally {
+            fs.rmSync(tmpRoot, { recursive: true, force: true });
+        }
+    });
+
+    it("pre-seeds ring buffer from trailing 64 KB of existing log file, discards truncated first line, redacts, and ignores symlinks", () => {
+        const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "agy-logger-preseed-"));
+        try {
+            const fakeHome = process.platform === "win32" ? "C:\\Users\\carol" : "/home/carol";
+            const bigLog = path.join(tmpRoot, "big.log");
+
+            // Write > 64 KB so offset > 0 and first line inside tail window is truncated
+            const filler = "A".repeat(100);
+            const lines: string[] = [];
+            for (let i = 0; i < 800; i += 1) {
+                lines.push(`[2026-01-01T00:00:00.000Z] [INFO] line-${i} ${filler}`);
+            }
+            lines.push(
+                `[2026-01-01T00:00:01.000Z] [WARN] leak https://discord.com/api/webhooks/222/seedSecret at ${fakeHome}\\app`
+            );
+            lines.push("[2026-01-01T00:00:02.000Z] [INFO] final seeded line");
+            fs.writeFileSync(bigLog, lines.join("\n") + "\n", "utf8");
+            assert.ok(fs.statSync(bigLog).size > 65_536);
+
+            const logger = new DaemonLogger({ logFile: bigLog, homeDir: fakeHome, maxRecentLines: 5 });
+            const seeded = logger.getRecentLines();
+            assert.equal(seeded.length, 5);
+            assert.ok(seeded[0].includes("line-797"));
+            assert.ok(seeded[1].includes("line-798"));
+            assert.ok(seeded[2].includes("line-799"));
+            assert.ok(seeded[3].includes("https://discord.com/api/webhooks/***/***"));
+            assert.ok(seeded[3].includes("<USER_HOME>"));
+            assert.ok(!seeded[3].includes("seedSecret"));
+            assert.ok(!seeded[3].includes(fakeHome));
+            assert.ok(seeded[4].includes("final seeded line"));
+
+            // Tail offset discards partial first line when maxRecentLines is large
+            const fullTailLogger = new DaemonLogger({ logFile: bigLog, homeDir: fakeHome });
+            const fullTail = fullTailLogger.getRecentLines();
+            assert.ok(fullTail.length > 0 && fullTail.length <= 200);
+            assert.match(fullTail[0], /^\[\d{4}-\d{2}-\d{2}T/);
+
+            // Missing file seeds empty cleanly
+            const missingLogger = new DaemonLogger({
+                logFile: path.join(tmpRoot, "does-not-exist.log"),
+                homeDir: fakeHome
+            });
+            assert.deepEqual(missingLogger.getRecentLines(), []);
+
+            // Symlinked log file must not be read during pre-seed
+            const secretSource = path.join(tmpRoot, "secret.log");
+            fs.writeFileSync(secretSource, "[2026-01-01T00:00:00.000Z] [INFO] SHOULD_NOT_READ\n", "utf8");
+            const symLog = path.join(tmpRoot, "sym-seed.log");
+            if (tryCreateSymlink(secretSource, symLog, "file")) {
+                const symLogger = new DaemonLogger({ logFile: symLog, homeDir: fakeHome });
+                assert.deepEqual(symLogger.getRecentLines(), []);
+            }
+
+            // Symlinked parent directory (junction works unprivileged on Windows)
+            const realDir = path.join(tmpRoot, "real-seed-dir");
+            fs.mkdirSync(realDir);
+            fs.writeFileSync(
+                path.join(realDir, "daemon.log"),
+                "[2026-01-01T00:00:00.000Z] [INFO] SHOULD_NOT_READ_DIR\n",
+                "utf8"
+            );
+            const symDir = path.join(tmpRoot, "sym-seed-dir");
+            const dirSymType = process.platform === "win32" ? "junction" : "dir";
+            if (tryCreateSymlink(realDir, symDir, dirSymType)) {
+                const symDirLogger = new DaemonLogger({
+                    logFile: path.join(symDir, "daemon.log"),
+                    homeDir: fakeHome
+                });
+                assert.deepEqual(symDirLogger.getRecentLines(), []);
+            }
+        } finally {
+            fs.rmSync(tmpRoot, { recursive: true, force: true });
+        }
+    });
 });
