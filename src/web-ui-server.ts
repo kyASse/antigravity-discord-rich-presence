@@ -45,6 +45,8 @@ type BodyReadResult =
     | { ok: true; body: Buffer }
     | { ok: false; status: 400 | 413; error: string };
 
+const noop = (): void => {};
+
 function redactText(value: string): string {
     return sanitizeHomeDirPaths(sanitizeSecretText(value));
 }
@@ -233,11 +235,22 @@ export class WebUiServer {
     }
 
     private sendPayloadTooLarge(req: http.IncomingMessage, res: http.ServerResponse): void {
+        if (!req.listeners("error").includes(noop)) {
+            req.on("error", noop);
+        }
+        req.pause();
+        let destroyed = false;
+        const destroyReq = () => {
+            if (destroyed) return;
+            destroyed = true;
+            res.removeListener("finish", destroyReq);
+            res.removeListener("close", destroyReq);
+            req.destroy();
+        };
+        res.once("finish", destroyReq);
+        res.once("close", destroyReq);
         res.setHeader("Connection", "close");
         this.sendJson(res, 413, { ok: false, error: "payload_too_large" });
-        res.once("finish", () => {
-            req.destroy();
-        });
     }
 
     private sendMethodNotAllowed(res: http.ServerResponse, allow: "GET" | "POST"): void {
@@ -294,6 +307,10 @@ export class WebUiServer {
         if (typeof rawContentLength === "string") {
             const parsedLength = Number.parseInt(rawContentLength, 10);
             if (Number.isFinite(parsedLength) && parsedLength > MAX_BODY_BYTES) {
+                if (!req.listeners("error").includes(noop)) {
+                    req.on("error", noop);
+                }
+                req.pause();
                 return Promise.resolve({ ok: false, status: 413, error: "payload_too_large" });
             }
         }
@@ -308,6 +325,10 @@ export class WebUiServer {
                 settled = true;
                 req.removeListener("data", onData);
                 req.removeListener("end", onEnd);
+                // Keep an 'error' listener attached until teardown completes so ECONNRESET never crashes the process.
+                if (!req.listeners("error").includes(noop)) {
+                    req.on("error", noop);
+                }
                 req.removeListener("error", onError);
                 resolve(result);
             };
@@ -316,6 +337,7 @@ export class WebUiServer {
                 const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, "utf8");
                 totalBytes += buf.length;
                 if (totalBytes > MAX_BODY_BYTES) {
+                    req.pause();
                     finish({ ok: false, status: 413, error: "payload_too_large" });
                     return;
                 }

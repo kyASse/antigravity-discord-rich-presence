@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -669,6 +670,87 @@ describe("WebUiServer", () => {
             assert.equal(webhookRes.status, 200);
             assert.deepEqual(JSON.parse(webhookRes.text), { ok: true, statusCode: 204 });
         } finally {
+            await server.stop();
+        }
+    });
+
+    it("handles abrupt client resets during oversized 413 Content-Length and chunked POSTs without crashing", async () => {
+        const { handler } = createMockHandler();
+        const server = new WebUiServer({
+            port: 0,
+            version: "2.0.0",
+            assetsDir: REAL_ASSETS_DIR,
+            handler
+        });
+        const port = await server.start();
+        const uncaught: unknown[] = [];
+        const onUncaught = (err: unknown) => uncaught.push(err);
+        process.on("uncaughtException", onUncaught);
+
+        try {
+            // Fast path: declared Content-Length > 16 KB, client sends partial body and resets socket
+            await new Promise<void>((resolve, reject) => {
+                const socket = net.connect(port, "127.0.0.1");
+                socket.on("error", () => resolve());
+                socket.on("connect", () => {
+                    socket.write(
+                        [
+                            "POST /api/config HTTP/1.1",
+                            `Host: 127.0.0.1:${port}`,
+                            `X-Agy-Csrf-Token: ${server.csrfToken}`,
+                            "Content-Type: application/json",
+                            "Content-Length: 65536",
+                            "",
+                            '{"scope":"global","updates":{"x":"' + "a".repeat(1024)
+                        ].join("\r\n")
+                    );
+                    setTimeout(() => {
+                        socket.resetAndDestroy();
+                        resolve();
+                    }, 15);
+                });
+                socket.on("timeout", () => reject(new Error("socket timeout")));
+            });
+
+            // Streaming overflow path: chunked POST exceeds 16 KB mid-stream without terminator, client resets socket
+            await new Promise<void>((resolve, reject) => {
+                const socket = net.connect(port, "127.0.0.1");
+                const chunkData = Buffer.from("b".repeat(20_000), "utf8");
+                socket.on("error", () => resolve());
+                socket.on("connect", () => {
+                    socket.write(
+                        [
+                            "POST /api/config HTTP/1.1",
+                            `Host: 127.0.0.1:${port}`,
+                            `X-Agy-Csrf-Token: ${server.csrfToken}`,
+                            "Content-Type: application/json",
+                            "Transfer-Encoding: chunked",
+                            "",
+                            `${chunkData.length.toString(16)}\r\n`
+                        ].join("\r\n")
+                    );
+                    socket.write(chunkData);
+                    socket.write("\r\n");
+                    setTimeout(() => {
+                        socket.resetAndDestroy();
+                        resolve();
+                    }, 15);
+                });
+                socket.on("timeout", () => reject(new Error("socket timeout")));
+            });
+
+            await new Promise((resolve) => setTimeout(resolve, 40));
+            assert.deepEqual(uncaught, []);
+
+            // Server must remain alive and healthy after both aborted 413 uploads
+            const healthRes = await rawRequest({
+                port,
+                path: "/api/state",
+                headers: { Host: `127.0.0.1:${port}` }
+            });
+            assert.equal(healthRes.status, 200);
+        } finally {
+            process.removeListener("uncaughtException", onUncaught);
             await server.stop();
         }
     });
