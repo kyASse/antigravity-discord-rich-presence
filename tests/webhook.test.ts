@@ -8,6 +8,7 @@ import {
     formatDuration,
     sendTaskCompletedWebhook,
     sendTaskCompletedWebhookDetailed,
+    sendTestWebhook,
     validateDiscordWebhookUrl
 } from "../src/webhook.js";
 
@@ -415,6 +416,101 @@ describe("Webhook", () => {
             assert.ok(!serialized.includes("999888"));
             assert.ok(!serialized.includes("super_secret_token_abc"));
             assert.ok(!serialized.includes("ECONNREFUSED"));
+        });
+    });
+
+    describe("sendTestWebhook", () => {
+        it("returns invalid_url for missing or non-Discord URLs without calling fetch", async () => {
+            let called = false;
+            const fetchImpl: typeof fetch = async () => {
+                called = true;
+                return new Response(null, { status: 204 });
+            };
+
+            assert.deepEqual(await sendTestWebhook(undefined, { fetchImpl }), {
+                ok: false,
+                reason: "invalid_url"
+            });
+            assert.deepEqual(await sendTestWebhook("https://evil.com/api/webhooks/123/secret", { fetchImpl }), {
+                ok: false,
+                reason: "invalid_url"
+            });
+            assert.equal(called, false);
+        });
+
+        it("posts the diagnostic test embed payload and returns { ok: true, statusCode: 204 }", async () => {
+            let receivedBody = "";
+            let receivedMethod: string | undefined;
+            let receivedHeaders: unknown;
+            const url = "https://discord.com/api/webhooks/123456/test-tok";
+
+            const result = await sendTestWebhook(url, {
+                fetchImpl: async (input, init) => {
+                    assert.equal(String(input), url);
+                    receivedMethod = init?.method;
+                    receivedHeaders = init?.headers;
+                    receivedBody = String(init?.body ?? "");
+                    return new Response(null, { status: 204 });
+                }
+            });
+
+            assert.deepEqual(result, { ok: true, statusCode: 204 });
+            assert.equal(receivedMethod, "POST");
+            assert.deepEqual(receivedHeaders, { "Content-Type": "application/json" });
+
+            const parsed = JSON.parse(receivedBody) as {
+                embeds: Array<{
+                    title: string;
+                    color: number;
+                    fields: Array<{ name: string; value: string; inline?: boolean }>;
+                    footer: { text: string };
+                    timestamp: string;
+                }>;
+            };
+            assert.equal(parsed.embeds.length, 1);
+            const embed = parsed.embeds[0];
+            assert.equal(embed.color, 0x5865f2);
+            assert.equal(embed.title, "Antigravity Discord RPC — Webhook Test");
+            assert.deepEqual(embed.fields, [
+                { name: "Status", value: "Connection verified", inline: true },
+                { name: "Source", value: "CLI diagnostics", inline: true }
+            ]);
+            assert.deepEqual(embed.footer, { text: "Antigravity Discord Rich Presence" });
+            assert.ok(!Number.isNaN(Date.parse(embed.timestamp)), `Invalid ISO timestamp: ${embed.timestamp}`);
+        });
+
+        it("classifies HTTP 404, thrown network error without token leakage, and abort timeout", async () => {
+            const secretUrl = "https://discord.com/api/webhooks/999888/super_secret_test_tok";
+
+            const err404 = await sendTestWebhook(secretUrl, {
+                fetchImpl: async () => new Response("Not Found", { status: 404 })
+            });
+            assert.deepEqual(err404, { ok: false, statusCode: 404, reason: "http_4xx" });
+
+            const netErr = await sendTestWebhook(secretUrl, {
+                fetchImpl: async () => {
+                    throw new Error(`POST ${secretUrl} failed: ECONNRESET`);
+                }
+            });
+            assert.deepEqual(netErr, { ok: false, reason: "network_error" });
+            const serialized = JSON.stringify(netErr);
+            assert.ok(!serialized.includes("999888"));
+            assert.ok(!serialized.includes("super_secret_test_tok"));
+            assert.ok(!serialized.includes("ECONNRESET"));
+
+            const timeoutErr = await sendTestWebhook(secretUrl, {
+                timeoutMs: 25,
+                fetchImpl: (_input, init) =>
+                    new Promise((_resolve, reject) => {
+                        const signal = init?.signal;
+                        if (signal?.aborted) {
+                            reject(new Error("Aborted"));
+                            return;
+                        }
+                        signal?.addEventListener("abort", () => reject(new Error("Aborted")), { once: true });
+                    })
+            });
+            assert.deepEqual(timeoutErr, { ok: false, reason: "timeout" });
         });
     });
 });

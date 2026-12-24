@@ -1,8 +1,15 @@
 {
   "name": "antigravity-discord-presence",
   "displayName": "Antigravity Discord Rich Presence",
-  "version": "1.5.0",
-  "description": "Real-time Discord Rich Presence for Antigravity App showing agent status, project, and activity.",
+  "version": "1.6.0",
+  "description": "Real-time Discord Rich Presence for Antigravity App showing agent status, project, tech stack, and activity.",
   "author": "Antigravity Engineering",
-  "repository": "https://github.com/kyASse/antigravity-discord-rich-presence"
+  "homepage": "https://github.com/kyASse/antigravity-discord-rich-presence#readme",
+  "repository": "https://github.com/kyASse/antigravity-discord-rich-presence",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Check my Discord Rich Presence daemon status and connection",
+    "Switch Discord RPC privacy profile to stealth for this workspace",
+    "Test my Discord webhook notification setup"
+  ]
 }

@@ -8,10 +8,13 @@ This plugin displays your real-time agent activity, current project, Git branch,
 
 ## Features
 
-- **Smart Hybrid Architecture**:
-  - **Lightweight Dispatcher (`bin/dispatch.js`)**: Executes synchronously on Antigravity lifecycle hooks, transmitting state changes over an IPC socket in under 50ms. Never stalls agent turns or tool execution.
-  - **Persistent Background Daemon (`bin/daemon.js`)**: Maintains Discord RPC IPC connection, handles auto-reconnection with backoff, throttles presence updates to Discord's rate limits (2s window), enforces single-instance PID locking, hot-reloads global preferences, and manages idle timers.
-  - **Zero Manual Management**: The dispatcher automatically awakens the background daemon on `SessionStart` if it is offline.
+- **Native Sidecar & Smart Hybrid Architecture**:
+  - **Native Antigravity Sidecar ([`sidecars/daemon/sidecar.json`](./sidecars/daemon/sidecar.json))**: Allows Antigravity to manage the persistent daemon directly (`restart_policy: "on_failure"`), clearing Discord presence on idle without triggering restart loops and exiting cleanly if disabled in host config.
+  - **Lightweight Dispatcher (`bin/dispatch.js`)**: Executes synchronously on Antigravity lifecycle hooks, transmitting state changes over an IPC socket in under 50ms. Never stalls agent turns or tool execution, and automatically spawns the background daemon as a fallback for workspace-scoped or standalone installs.
+  - **Persistent Background Daemon (`bin/daemon.js`)**: Maintains Discord RPC IPC connection, handles auto-reconnection with backoff, throttles presence updates to Discord's rate limits (2s window), enforces single-instance PID locking, hot-reloads global preferences, monitors host plugin enablement read-only, and manages idle timers.
+- **Self-Service CLI Diagnostics & Bundled Skill**:
+  - Dedicated CLI (`bin/cli.js` / `antigravity-discord-rpc`) with `--status`, `--doctor`, and `--test-webhook` (with `--json` support and automatic secret/home-path redaction).
+  - Bundled Antigravity skill ([`skills/discord-rpc/SKILL.md`](./skills/discord-rpc/SKILL.md)) for troubleshooting, privacy profile adjustments, and safe webhook verification via chat.
 - **Subagent Arbitration**:
   - Dynamically tracks concurrent subagents and reflects their activity in your presence status (e.g. `Working with 2 subagents`).
   - Subagent completions do not prematurely clear the primary agent session.
@@ -43,13 +46,31 @@ This plugin displays your real-time agent activity, current project, Git branch,
 ## Installation
 
 ### Prerequisites
-1. **Node.js**: Version 18+ must be installed and available in your `PATH`.
+1. **Node.js**: Version 20+ (`>= 20.0.0`) must be installed and available in your `PATH`.
 2. **Discord Desktop**: The native Discord desktop app (Windows, macOS, or Linux) must be running.
 3. **Discord Activity Privacy**: In Discord, go to **User Settings** (`⚙`) → **Activity Privacy** → turn on **"Display current activity as a status message"**.
 
 ---
 
-### Quick Install (Zero Build Required)
+### Atomic Installer (Recommended from Local Clone)
+
+From a cloned repository (with built `bin/*.js` bundles), use [`tools/install-plugin.cjs`](./tools/install-plugin.cjs) (`npm run install:plugin`):
+
+```bash
+# Global install (~/.gemini/config/plugins/antigravity-discord-presence)
+npm run install:plugin
+
+# Project-scoped install (<workspace>/.agents/plugins/antigravity-discord-presence)
+npm run install:plugin -- --workspace
+
+# Custom target directory, dry-run preview, JSON output, or clean uninstall
+node tools/install-plugin.cjs --target /path/to/plugin-dir --dry-run
+node tools/install-plugin.cjs --uninstall --json
+```
+
+The installer runs a 4-phase atomic pipeline (staging + SHA-256 verification → rollback snapshot → bounded-retry swap with automatic rollback on failure → `install-manifest.json` + obsolete file cleanup), preserves user config/runtime files (`PROTECTED_USER_PATHS`), rejects symlinks/`..` traversal, and **never** reads or modifies `~/.gemini/config/config.json`.
+
+### Quick Install (Manual Clone, Zero Build Required)
 
 Because production binaries in `bin/` are pre-bundled, you **do not** need `npm install` or `npm run build` to use the plugin.
 
@@ -81,7 +102,35 @@ Activate the plugin only for a specific repository:
   git clone https://github.com/kyASse/antigravity-discord-rich-presence.git .agents/plugins/antigravity-discord-presence
   ```
 
-After cloning, **restart Antigravity App** (or start a new conversation session). The plugin will automatically connect to Discord!
+After installing or cloning, **restart Antigravity App** (or start a new conversation session). For global installs, Antigravity can launch the native sidecar ([`sidecars/daemon/sidecar.json`](./sidecars/daemon/sidecar.json) → [`sidecars/daemon/main.mjs`](./sidecars/daemon/main.mjs)); for workspace-scoped or standalone installs, hooks auto-spawn `bin/daemon.js` automatically. Disabling the plugin in Antigravity Customizations is detected read-only via `~/.gemini/config/config.json`, clearing Discord activity and shutting down cleanly.
+
+---
+
+## CLI Diagnostics & Bundled Skill
+
+### CLI Diagnostics (`bin/cli.js` / `antigravity-discord-rpc`)
+
+Run diagnostics directly from the plugin directory (pass `--json` for machine-readable output):
+
+```bash
+# Query live daemon state, PID, mode (sidecar/hook), uptime, and Discord connection
+npm run status
+node bin/cli.js --status --json
+
+# Run 6 read-only environment & safety checks (Node, Discord IPC, configs, host toggle, daemon/logs)
+npm run doctor
+node bin/cli.js --doctor --cwd /path/to/workspace
+
+# Send a test embed to your Global Config / env webhook (workspace webhookUrl keys are ignored)
+npm run test-webhook
+node bin/cli.js --test-webhook --json
+```
+
+All CLI outputs redact webhook URLs (`https://discord.com/api/webhooks/***/***` in free-form text, and `"configured (redacted)"` / `"configured (invalid format, redacted)"` / `"not configured"` in `--doctor`) and home directory paths (`<USER_HOME>`).
+
+### Bundled Agent Skill
+
+[`skills/discord-rpc/SKILL.md`](./skills/discord-rpc/SKILL.md) equips Antigravity agents to check daemon status, run `--doctor`, test webhooks safely without exposing secrets, update privacy profiles (`stealth`, `balanced`, `showcase`), and surface `customization://<dir>` links without editing `~/.gemini/config/config.json`.
 
 ---
 
@@ -237,18 +286,34 @@ npm install
 ```
 
 ### Build
-Bundle the standalone executables in `bin/` using `esbuild`:
+Bundle the standalone executables (`bin/daemon.js`, `bin/dispatch.js`, `bin/cli.js`) using `esbuild`:
 
 ```bash
 npm run build
 ```
 
-### Run Tests
-Run the automated test suite (including unit, IPC, state machine, sanitizer, and end-to-end tests):
+### Run Tests & Governance Gates
+Run type-checking, unit/E2E tests, version sync checks, and automated fitness gates:
 
 ```bash
+npx tsc --noEmit
 npm test
+npm run test:gates      # Architecture DAG, bundle budgets, security redlines & repo hygiene (tests/gates/)
+npm run version:check   # Verify package.json and plugin.json versions match
 ```
+
+To bump versions across `package.json` and `plugin.json` using [`scripts/bump-version.mjs`](./scripts/bump-version.mjs):
+
+```bash
+node scripts/bump-version.mjs <version> --dry-run
+npm run version:bump <version>
+```
+
+See [`AGENTS.md`](./AGENTS.md) for the full module layering contract and Architecture Decision Records:
+- [ADR-001: Hybrid Dispatcher, Daemon & Native Sidecar IPC](./docs/adr/ADR-001-hybrid-dispatcher-daemon-ipc.md)
+- [ADR-002: Zero Host DB Access & Read-Only Host Config](./docs/adr/ADR-002-zero-host-db-and-readonly-config.md)
+- [ADR-003: Anti-AV & Security Hygiene](./docs/adr/ADR-003-anti-av-and-security-hygiene.md)
+- [ADR-004: `@xhayper/discord-rpc` Dependency & Roadmap](./docs/adr/ADR-004-discord-rpc-dependency-and-roadmap.md)
 
 ---
 

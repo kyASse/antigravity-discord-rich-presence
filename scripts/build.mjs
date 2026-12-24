@@ -32,9 +32,14 @@ try {
             ...commonOptions,
             entryPoints: ["src/dispatch.ts"],
             outfile: "bin/dispatch.js"
+        }),
+        esbuild.build({
+            ...commonOptions,
+            entryPoints: ["src/cli.ts"],
+            outfile: "bin/cli.js"
         })
     ]);
-    console.log("Successfully built bin/daemon.js and bin/dispatch.js");
+    console.log("Successfully built bin/daemon.js, bin/dispatch.js, and bin/cli.js");
 } catch (error) {
     console.error("Build failed:", error);
     process.exit(1);

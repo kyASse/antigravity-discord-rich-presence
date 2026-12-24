@@ -4,6 +4,7 @@ import type { CompletedTurnSummary } from "./types.js";
 export const DEFAULT_WEBHOOK_TIMEOUT_MS = 2500;
 
 const EMBED_COLOR_GREEN = 0x22c55e;
+const EMBED_COLOR_BLURPLE = 0x5865f2;
 const MAX_WEBHOOK_URL_LENGTH = 512;
 
 const ALLOWED_DISCORD_WEBHOOK_HOSTS = new Set([
@@ -212,15 +213,12 @@ function classifyHttpFailureReason(statusCode: number): WebhookDeliveryReason {
     return "http_error";
 }
 
-/**
- * Dispatches a non-blocking, timeout-bounded Discord webhook notification and returns a
- * structured delivery result with safe fixed reason codes (never containing URLs or tokens).
- */
-export async function sendTaskCompletedWebhookDetailed(
-    summary: CompletedTurnSummary,
+async function postDiscordWebhookPayload(
+    rawUrl: string | undefined,
+    payload: DiscordWebhookPayload,
     options?: SendWebhookOptions
 ): Promise<WebhookDeliveryResult> {
-    const validatedUrl = validateDiscordWebhookUrl(summary.webhookUrl);
+    const validatedUrl = validateDiscordWebhookUrl(rawUrl);
     if (!validatedUrl) {
         return { ok: false, reason: "invalid_url" };
     }
@@ -235,7 +233,6 @@ export async function sendTaskCompletedWebhookDetailed(
         ? rawTimeout
         : DEFAULT_WEBHOOK_TIMEOUT_MS;
 
-    const payload = buildWebhookPayload(summary);
     const controller = new AbortController();
     let timedOut = false;
     const timer = setTimeout(() => {
@@ -270,6 +267,41 @@ export async function sendTaskCompletedWebhookDetailed(
     } finally {
         clearTimeout(timer);
     }
+}
+
+/**
+ * Dispatches a non-blocking, timeout-bounded Discord webhook notification and returns a
+ * structured delivery result with safe fixed reason codes (never containing URLs or tokens).
+ */
+export async function sendTaskCompletedWebhookDetailed(
+    summary: CompletedTurnSummary,
+    options?: SendWebhookOptions
+): Promise<WebhookDeliveryResult> {
+    return postDiscordWebhookPayload(summary.webhookUrl, buildWebhookPayload(summary), options);
+}
+
+/**
+ * Sends a diagnostic test embed to verify Discord webhook connectivity without leaking secrets.
+ */
+export async function sendTestWebhook(
+    webhookUrl: string | undefined,
+    options?: SendWebhookOptions
+): Promise<WebhookDeliveryResult> {
+    const payload: DiscordWebhookPayload = {
+        embeds: [
+            {
+                title: "Antigravity Discord RPC — Webhook Test",
+                color: EMBED_COLOR_BLURPLE,
+                fields: [
+                    { name: "Status", value: "Connection verified", inline: true },
+                    { name: "Source", value: "CLI diagnostics", inline: true }
+                ],
+                footer: { text: "Antigravity Discord Rich Presence" },
+                timestamp: new Date().toISOString()
+            }
+        ]
+    };
+    return postDiscordWebhookPayload(webhookUrl, payload, options);
 }
 
 /**

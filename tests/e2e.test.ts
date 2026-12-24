@@ -7,17 +7,13 @@ import path from "node:path";
 import { sendIpcMessage } from "../src/ipc.js";
 
 describe("E2E Integration & Build Verification", () => {
-    it("ensures build script generates standalone bin/daemon.js and bin/dispatch.js", () => {
-        execFileSync("node", ["scripts/build.mjs"], { stdio: "pipe" });
-        const daemonPath = path.resolve("bin/daemon.js");
-        const dispatchPath = path.resolve("bin/dispatch.js");
-        assert.ok(fs.existsSync(daemonPath), "bin/daemon.js should exist");
-        assert.ok(fs.existsSync(dispatchPath), "bin/dispatch.js should exist");
-
-        const daemonContent = fs.readFileSync(daemonPath, "utf-8");
-        const dispatchContent = fs.readFileSync(dispatchPath, "utf-8");
-        assert.ok(daemonContent.startsWith("#!/usr/bin/env node"), "bin/daemon.js must include shebang");
-        assert.ok(dispatchContent.startsWith("#!/usr/bin/env node"), "bin/dispatch.js must include shebang");
+    it("ensures built bundles bin/daemon.js, bin/dispatch.js, and bin/cli.js exist with node shebang", () => {
+        for (const bundleRelPath of ["bin/daemon.js", "bin/dispatch.js", "bin/cli.js"]) {
+            const bundlePath = path.resolve(bundleRelPath);
+            assert.ok(fs.existsSync(bundlePath), `${bundleRelPath} should exist`);
+            const content = fs.readFileSync(bundlePath, "utf-8");
+            assert.ok(content.startsWith("#!/usr/bin/env node"), `${bundleRelPath} must include shebang`);
+        }
     });
 
     it("validates plugin.json and hooks.json manifests", () => {
@@ -46,7 +42,8 @@ describe("E2E Integration & Build Verification", () => {
                 AGY_IPC_PATH: testPipe,
                 AGY_DISCORD_PID_FILE: "",
                 AGY_DISCORD_LOG_FILE: "",
-                AGY_DISCORD_WATCHDOG_TIMEOUT: "60"
+                AGY_DISCORD_WATCHDOG_TIMEOUT: "60",
+                AGY_DISABLE_HOST_CONFIG_CHECK: "1"
             }
         });
 
