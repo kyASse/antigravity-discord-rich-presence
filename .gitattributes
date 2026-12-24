@@ -1,0 +1,4 @@
+bin/*.js text eol=lf
+scripts/*.mjs text eol=lf
+tools/*.cjs text eol=lf
+sidecars/**/*.mjs text eol=lf

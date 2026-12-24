@@ -1,6 +1,12 @@
 import net from "node:net";
 import fs from "node:fs";
-import type { HookPayload } from "./types.js";
+import type { HookPayload, IpcQueryPayload } from "./types.js";
+
+export interface IpcResponseEnvelope<T = unknown> {
+    ok: boolean;
+    data?: T;
+    error?: string;
+}
 
 /**
  * Returns the platform-specific IPC channel address.
@@ -26,6 +32,7 @@ export function getIpcAddress(): string {
 export class IpcServer {
     public readonly path: string;
     public onMessage?: (payload: HookPayload) => void | Promise<void>;
+    public onQuery?: (query: IpcQueryPayload) => Record<string, unknown> | Promise<Record<string, unknown>>;
     private server: net.Server | null = null;
     private readonly connections = new Set<net.Socket>();
     private _isListening = false;
@@ -72,14 +79,43 @@ export class IpcServer {
                     for (const line of lines) {
                         const trimmed = line.trim();
                         if (!trimmed) continue;
+                        let parsed: unknown;
                         try {
-                            const payload = JSON.parse(trimmed) as HookPayload;
-                            if (this.onMessage) {
-                                await this.onMessage(payload);
-                            }
-                            socket.write(JSON.stringify({ ok: true }) + "\n");
+                            parsed = JSON.parse(trimmed);
                         } catch {
-                            socket.write(JSON.stringify({ error: "invalid_json" }) + "\n");
+                            if (!socket.destroyed) {
+                                socket.write(JSON.stringify({ error: "invalid_json" }) + "\n");
+                            }
+                            continue;
+                        }
+                        try {
+                            if (
+                                parsed &&
+                                typeof parsed === "object" &&
+                                !Array.isArray(parsed) &&
+                                typeof (parsed as Record<string, unknown>).__query === "string"
+                            ) {
+                                const queryName = (parsed as Record<string, unknown>).__query;
+                                if (queryName === "status" && this.onQuery) {
+                                    const data = await this.onQuery(parsed as IpcQueryPayload);
+                                    if (!socket.destroyed) {
+                                        socket.write(JSON.stringify({ ok: true, data }) + "\n");
+                                    }
+                                } else if (!socket.destroyed) {
+                                    socket.write(JSON.stringify({ ok: false, error: "unsupported_query" }) + "\n");
+                                }
+                                continue;
+                            }
+                            if (this.onMessage) {
+                                await this.onMessage(parsed as HookPayload);
+                            }
+                            if (!socket.destroyed) {
+                                socket.write(JSON.stringify({ ok: true }) + "\n");
+                            }
+                        } catch {
+                            if (!socket.destroyed) {
+                                socket.write(JSON.stringify({ ok: false, error: "internal_error" }) + "\n");
+                            }
                         }
                     }
                 });
@@ -198,6 +234,103 @@ export function sendIpcMessage(
 
         client.on("error", () => {
             finish(false);
+        });
+    });
+}
+
+/**
+ * Sends a JSON request payload over the local IPC channel and reads a single newline-delimited
+ * JSON response envelope. Returns null if unreachable, timed out, closed early, or invalid JSON.
+ */
+export function sendIpcRequest<T = unknown>(
+    payload: Record<string, unknown>,
+    timeoutMs: number = 1000,
+    socketPath?: string
+): Promise<IpcResponseEnvelope<T> | null> {
+    return new Promise((resolve) => {
+        const targetPath = socketPath || getIpcAddress();
+        let settled = false;
+        let buffer = "";
+
+        let client: net.Socket;
+        try {
+            client = net.createConnection(targetPath);
+        } catch {
+            resolve(null);
+            return;
+        }
+
+        const finish = (result: IpcResponseEnvelope<T> | null) => {
+            if (!settled) {
+                settled = true;
+                try {
+                    client.setTimeout(0);
+                } catch {
+                    // ignore
+                }
+                client.removeAllListeners();
+                client.on("error", () => {});
+                try {
+                    client.destroy();
+                } catch {
+                    // ignore
+                }
+                resolve(result);
+            }
+        };
+
+        client.setTimeout(timeoutMs);
+
+        client.on("connect", () => {
+            try {
+                client.write(JSON.stringify(payload) + "\n", "utf-8");
+            } catch {
+                finish(null);
+            }
+        });
+
+        client.on("data", (chunk) => {
+            buffer += chunk.toString("utf-8");
+            const newlineIdx = buffer.indexOf("\n");
+            if (newlineIdx === -1) {
+                return;
+            }
+            const line = buffer.slice(0, newlineIdx).trim();
+            if (!line) {
+                finish(null);
+                return;
+            }
+            try {
+                const parsed = JSON.parse(line) as unknown;
+                if (
+                    parsed &&
+                    typeof parsed === "object" &&
+                    !Array.isArray(parsed) &&
+                    typeof (parsed as Record<string, unknown>).ok === "boolean"
+                ) {
+                    finish(parsed as IpcResponseEnvelope<T>);
+                } else {
+                    finish(null);
+                }
+            } catch {
+                finish(null);
+            }
+        });
+
+        client.on("end", () => {
+            finish(null);
+        });
+
+        client.on("timeout", () => {
+            finish(null);
+        });
+
+        client.on("error", () => {
+            finish(null);
+        });
+
+        client.on("close", () => {
+            finish(null);
         });
     });
 }

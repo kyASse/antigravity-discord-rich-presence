@@ -60,6 +60,32 @@ export interface CompletedTurnSummary {
     webhookUrl?: string;
 }
 
+export interface IpcQueryPayload {
+    __query: "status";
+}
+
+export interface StateStatusSnapshot {
+    status: PresenceStatus;
+    activeWorkspaces: number;
+    activeSubagents: number;
+    activeWorkspaceName?: string;
+    effectivePrivacyProfile: PrivacyProfile;
+    currentDetails?: string;
+    currentState?: string;
+}
+
+export interface DaemonStatusSnapshot extends StateStatusSnapshot {
+    version: string;
+    pid: number;
+    uptimeSeconds: number;
+    sidecarMode: boolean;
+    discordConnected: boolean;
+    reconnectAttempt: number;
+    ipcPath: string;
+    logEnabled: boolean;
+    webhookConfigured: boolean;
+}
+
 /**
  * Encodes an initial HookPayload into a base64-encoded JSON string for safe transmission via env vars.
  */

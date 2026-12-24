@@ -1784,4 +1784,158 @@ describe("Presence State Machine", () => {
             fs.rmSync(dirNonGit, { recursive: true, force: true });
         }
     });
+
+    it("returns STOPPED status snapshot with zero counts and no activeWorkspaceName when idle/empty", () => {
+        const sm = new PresenceStateMachine({
+            ...DEFAULT_CONFIG,
+            privacyProfile: "balanced",
+            webhookUrl: "https://discord.com/api/webhooks/111222/secret-tok"
+        });
+
+        const snapshot = sm.getStatusSnapshot();
+        assert.deepEqual(snapshot, {
+            status: PresenceStatus.STOPPED,
+            activeWorkspaces: 0,
+            activeSubagents: 0,
+            effectivePrivacyProfile: "balanced"
+        });
+        assert.equal(snapshot.activeWorkspaceName, undefined);
+        assert.ok(!JSON.stringify(snapshot).includes("secret-tok"));
+    });
+
+    it("returns accurate counts and sanitized metadata in getStatusSnapshot without leaking cwd or webhookUrl", async () => {
+        const dirA = fs.mkdtempSync(path.join(os.tmpdir(), "snapshot-ws-a-"));
+        const dirB = fs.mkdtempSync(path.join(os.tmpdir(), "snapshot-ws-b-"));
+        const webhookUrl = "https://discord.com/api/webhooks/333444/super_secret_webhook_token";
+        try {
+            let fakeNow = 50_000;
+            const sm = new PresenceStateMachine(
+                {
+                    ...DEFAULT_CONFIG,
+                    privacyProfile: "showcase",
+                    webhookUrl
+                },
+                {
+                    now: () => fakeNow,
+                    gitProbe: async (cwd) => ({
+                        info: {
+                            repoName: cwd === dirA ? "repo-alpha" : "repo-beta",
+                            branch: cwd === dirA ? "main" : "feat/status"
+                        },
+                        timedOut: false
+                    })
+                }
+            );
+
+            await sm.handleHook({ event: "PreInvocation", conversationId: "main-a", cwd: dirA });
+            await sm.handleHook({ event: "PreInvocation", conversationId: "sub-a", isSubagent: true, cwd: dirA });
+            fakeNow = 51_000;
+            await sm.handleHook({
+                event: "PreToolUse",
+                conversationId: "main-b",
+                cwd: dirB,
+                toolName: "read_file",
+                toolArgs: { Path: path.join(dirB, "src", "index.ts") }
+            });
+
+            const snapshot = sm.getStatusSnapshot();
+            assert.equal(snapshot.status, PresenceStatus.EXECUTING_TOOL);
+            assert.equal(snapshot.activeWorkspaces, 2);
+            assert.equal(snapshot.activeSubagents, 1);
+            assert.equal(snapshot.effectivePrivacyProfile, "showcase");
+            assert.equal(snapshot.activeWorkspaceName, "repo-beta");
+            assert.match(snapshot.currentDetails ?? "", /Reading index\.ts/);
+            assert.equal(snapshot.currentState, "Project: repo-beta (feat/status)");
+
+            const serialized = JSON.stringify(snapshot);
+            assert.ok(!serialized.includes(dirA));
+            assert.ok(!serialized.includes(dirB));
+            assert.ok(!serialized.includes(webhookUrl));
+            assert.ok(!serialized.includes("super_secret_webhook_token"));
+        } finally {
+            fs.rmSync(dirA, { recursive: true, force: true });
+            fs.rmSync(dirB, { recursive: true, force: true });
+        }
+    });
+
+    it("omits activeWorkspaceName in getStatusSnapshot under stealth and for default workspace", async () => {
+        const stealthDir = fs.mkdtempSync(path.join(os.tmpdir(), "snapshot-stealth-"));
+        try {
+            const stealthSm = new PresenceStateMachine(
+                { ...DEFAULT_CONFIG, privacyProfile: "stealth" },
+                {
+                    gitProbe: async () => ({
+                        info: { repoName: "hidden-repo", branch: "secret-branch" },
+                        timedOut: false
+                    })
+                }
+            );
+            await stealthSm.handleHook({
+                event: "PreToolUse",
+                conversationId: "c-stealth",
+                cwd: stealthDir,
+                toolName: "edit_file",
+                toolArgs: { Path: "secret.ts" }
+            });
+
+            const stealthSnapshot = stealthSm.getStatusSnapshot();
+            assert.equal(stealthSnapshot.status, PresenceStatus.EXECUTING_TOOL);
+            assert.equal(stealthSnapshot.effectivePrivacyProfile, "stealth");
+            assert.equal(stealthSnapshot.activeWorkspaceName, undefined);
+            assert.equal("activeWorkspaceName" in stealthSnapshot, false);
+            assert.equal(stealthSnapshot.currentDetails, "Working in Antigravity");
+            assert.equal(stealthSnapshot.currentState, undefined);
+            assert.ok(!JSON.stringify(stealthSnapshot).includes("hidden-repo"));
+            assert.ok(!JSON.stringify(stealthSnapshot).includes(stealthDir));
+
+            const defaultWsSm = new PresenceStateMachine({ ...DEFAULT_CONFIG, privacyProfile: "balanced" });
+            await defaultWsSm.handleHook({ event: "PreInvocation", conversationId: "c-default" });
+            const defaultSnapshot = defaultWsSm.getStatusSnapshot();
+            assert.equal(defaultSnapshot.activeWorkspaces, 1);
+            assert.equal(defaultSnapshot.activeWorkspaceName, undefined);
+            assert.equal("activeWorkspaceName" in defaultSnapshot, false);
+        } finally {
+            fs.rmSync(stealthDir, { recursive: true, force: true });
+        }
+    });
+
+    it("returns only global/env webhookUrl from getEffectiveWebhookUrl and ignores workspace overrides", async () => {
+        const wsDir = fs.mkdtempSync(path.join(os.tmpdir(), "snapshot-webhook-ws-"));
+        try {
+            fs.mkdirSync(path.join(wsDir, ".agents"), { recursive: true });
+            fs.writeFileSync(
+                path.join(wsDir, ".agents", "discord-rpc.json"),
+                JSON.stringify({
+                    webhookUrl: "https://discord.com/api/webhooks/999/workspace-ignored"
+                }),
+                "utf-8"
+            );
+
+            const noneSm = new PresenceStateMachine(DEFAULT_CONFIG, { env: {} });
+            await noneSm.handleHook({ event: "PreInvocation", conversationId: "c-none", cwd: wsDir });
+            assert.equal(noneSm.getEffectiveWebhookUrl(), undefined);
+
+            const globalSm = new PresenceStateMachine(
+                { ...DEFAULT_CONFIG, webhookUrl: "  https://discord.com/api/webhooks/111/global-ok  " },
+                { env: {} }
+            );
+            await globalSm.handleHook({ event: "PreInvocation", conversationId: "c-global", cwd: wsDir });
+            assert.equal(
+                globalSm.getEffectiveWebhookUrl(),
+                "https://discord.com/api/webhooks/111/global-ok"
+            );
+
+            const envSm = new PresenceStateMachine(
+                { ...DEFAULT_CONFIG, webhookUrl: "https://discord.com/api/webhooks/111/global-ok" },
+                { env: { AGY_DISCORD_WEBHOOK_URL: "https://discord.com/api/webhooks/222/env-wins" } }
+            );
+            await envSm.handleHook({ event: "PreInvocation", conversationId: "c-env", cwd: wsDir });
+            assert.equal(
+                envSm.getEffectiveWebhookUrl(),
+                "https://discord.com/api/webhooks/222/env-wins"
+            );
+        } finally {
+            fs.rmSync(wsDir, { recursive: true, force: true });
+        }
+    });
 });

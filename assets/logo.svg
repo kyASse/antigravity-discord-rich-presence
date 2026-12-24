@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" fill="none">
+  <defs>
+    <linearGradient id="squircle-stroke" x1="24" y1="24" x2="232" y2="232" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#5865F2"/>
+      <stop offset="100%" stop-color="#A78BFA"/>
+    </linearGradient>
+    <linearGradient id="orbit-stroke" x1="58" y1="74" x2="198" y2="182" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7289DA"/>
+      <stop offset="55%" stop-color="#A78BFA"/>
+      <stop offset="100%" stop-color="#38BDF8"/>
+    </linearGradient>
+    <linearGradient id="spark-fill" x1="92" y1="84" x2="164" y2="172" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#E0E7FF"/>
+    </linearGradient>
+  </defs>
+  <rect x="24" y="24" width="208" height="208" rx="48" fill="#18191C" stroke="url(#squircle-stroke)" stroke-width="6"/>
+  <g transform="rotate(-24 128 128)">
+    <ellipse cx="128" cy="128" rx="74" ry="34" stroke="url(#orbit-stroke)" stroke-width="6" stroke-linecap="round"/>
+  </g>
+  <g transform="rotate(34 128 128)">
+    <ellipse cx="128" cy="128" rx="68" ry="28" stroke="#5865F2" stroke-opacity="0.55" stroke-width="4" stroke-linecap="round"/>
+  </g>
+  <path d="M128 74C133.5 104.5 151.5 122.5 182 128C151.5 133.5 133.5 151.5 128 182C122.5 151.5 104.5 133.5 74 128C104.5 122.5 122.5 104.5 128 74Z" fill="url(#spark-fill)"/>
+  <circle cx="176" cy="84" r="7" fill="#A78BFA"/>
+  <circle cx="196" cy="196" r="18" fill="#22C55E" stroke="#18191C" stroke-width="6"/>
+</svg>
