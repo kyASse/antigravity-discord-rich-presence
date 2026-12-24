@@ -384,7 +384,13 @@ async function handleStatus(params: {
             : {}),
         ipcPath: sanitizeText(String(snapshot.ipcPath || ipcPath), homedir),
         logEnabled: Boolean(snapshot.logEnabled),
-        webhookConfigured: Boolean(snapshot.webhookConfigured)
+        webhookConfigured: Boolean(snapshot.webhookConfigured),
+        ...(typeof snapshot.connectedPipe === "string" && snapshot.connectedPipe.length > 0
+            ? { connectedPipe: sanitizeText(snapshot.connectedPipe, homedir) }
+            : {}),
+        ...(typeof snapshot.webUiEnabled === "boolean"
+            ? { webUiEnabled: snapshot.webUiEnabled }
+            : {})
     };
 
     if (json) {
@@ -406,9 +412,13 @@ async function handleStatus(params: {
         `PID: ${sanitizedSnapshot.pid}`,
         `Mode: ${sanitizedSnapshot.mode}`,
         `Uptime: ${formatUptime(sanitizedSnapshot.uptimeSeconds)}`,
-        `Discord: ${discordLabel}`,
-        `Presence: ${sanitizedSnapshot.status}`
+        `Discord: ${discordLabel}`
     ];
+
+    if (sanitizedSnapshot.connectedPipe !== undefined) {
+        lines.push(`Connected Pipe: ${sanitizedSnapshot.connectedPipe}`);
+    }
+    lines.push(`Presence: ${sanitizedSnapshot.status}`);
 
     if (sanitizedSnapshot.activeWorkspaceName !== undefined) {
         lines.push(`Workspace: ${sanitizedSnapshot.activeWorkspaceName}`);
@@ -428,6 +438,10 @@ async function handleStatus(params: {
         `Webhook configured: ${sanitizedSnapshot.webhookConfigured ? "yes" : "no"}`,
         `IPC: ${sanitizedSnapshot.ipcPath}`
     );
+
+    if (sanitizedSnapshot.webUiEnabled !== undefined) {
+        lines.push(`Web UI: ${sanitizedSnapshot.webUiEnabled ? "enabled" : "disabled"}`);
+    }
 
     return {
         exitCode: 0,

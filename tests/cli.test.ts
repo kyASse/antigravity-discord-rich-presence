@@ -163,8 +163,50 @@ describe("cli", () => {
             assert.equal(parsed.activeSubagents, 1);
             assert.equal(parsed.effectivePrivacyProfile, "balanced");
             assert.equal(parsed.webhookConfigured, true);
+            assert.equal("connectedPipe" in parsed, false);
+            assert.equal("webUiEnabled" in parsed, false);
             assert.ok(!jsonRes.output.includes(fx.homedir), "raw homedir must be redacted in JSON");
             assert.ok(jsonRes.output.includes("<USER_HOME>"));
+        });
+
+        it("includes sanitized connectedPipe and webUiEnabled in --status text and JSON when present", async () => {
+            const fx = setupIsolatedFixture();
+            const snapshot = makeRunningSnapshot({
+                connectedPipe: path.join(fx.homedir, "discord-ipc-2"),
+                webUiEnabled: true
+            });
+
+            const textRes = await runCli(["--status"], {
+                env: fx.env,
+                homedir: fx.homedir,
+                queryDaemonStatus: async () => snapshot
+            });
+            assert.equal(textRes.exitCode, 0);
+            assert.match(textRes.output, /Connected Pipe:.*discord-ipc-2/);
+            assert.match(textRes.output, /Web UI: enabled/);
+            assert.ok(!textRes.output.includes(fx.homedir), "raw homedir must be redacted in connectedPipe");
+            assert.ok(textRes.output.includes("<USER_HOME>"));
+
+            const jsonRes = await runCli(["--status", "--json"], {
+                env: fx.env,
+                homedir: fx.homedir,
+                queryDaemonStatus: async () => snapshot
+            });
+            assert.equal(jsonRes.exitCode, 0);
+            const parsed = JSON.parse(jsonRes.output) as Record<string, unknown>;
+            assert.ok(String(parsed.connectedPipe).includes("discord-ipc-2"));
+            assert.ok(String(parsed.connectedPipe).includes("<USER_HOME>"));
+            assert.equal(parsed.webUiEnabled, true);
+            assert.ok(!jsonRes.output.includes(fx.homedir));
+
+            const disabledUiRes = await runCli(["--status"], {
+                env: fx.env,
+                homedir: fx.homedir,
+                queryDaemonStatus: async () => makeRunningSnapshot({ webUiEnabled: false })
+            });
+            assert.equal(disabledUiRes.exitCode, 0);
+            assert.match(disabledUiRes.output, /Web UI: disabled/);
+            assert.ok(!disabledUiRes.output.includes("Connected Pipe:"));
         });
 
         it("reports stopped status with exitCode 1 when daemon query returns null", async () => {

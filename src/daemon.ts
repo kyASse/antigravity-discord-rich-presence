@@ -2,39 +2,81 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { Client } from "@xhayper/discord-rpc";
 import { CircuitBreaker } from "./circuit-breaker.js";
 import {
+    CONFIG_SCHEMA,
     GlobalConfigWatcher,
+    WORKSPACE_OVERRIDE_KEYS,
     getGlobalConfigPath,
     loadDaemonConfig,
     parseConfigOverridesFromEnv,
-    toPluginOverrides
+    toPluginOverrides,
+    writeGlobalConfigAtomic,
+    writeWorkspaceConfigAtomic,
+    type ConfigOverrides
 } from "./config.js";
+import type { ConfigKey } from "./config-schema.js";
+import { NativeDiscordIpcClient, type DiscordRpcClientLike } from "./discord-ipc.js";
 import { isPluginEnabledInHostConfig } from "./host-config.js";
-import { IpcServer, probeSocketActive, sendIpcMessage } from "./ipc.js";
+import { IpcServer, probeSocketActive, sendIpcMessage, sendIpcRequest } from "./ipc.js";
 import { DaemonLogger, resolveDefaultLogFilePath } from "./logger.js";
 import {
     PidLockManager,
     registerDaemonShutdownSignals,
     resolveDefaultPidFilePath
 } from "./pid-lock.js";
+import { validateRpcButtonUrl } from "./sanitizer.js";
 import { PresenceStateMachine } from "./state.js";
 import {
     DEFAULT_CONFIG,
     PresenceStatus,
     decodeInitialPayload,
     type CompletedTurnSummary,
+    type ConfigSaveRequest,
+    type ControlCenterStateSnapshot,
     type DaemonStatusSnapshot,
     type HookPayload,
+    type IpcCommandPayload,
     type PresenceActivity,
-    type PluginConfig
+    type PluginConfig,
+    type WebhookStatusSummary
 } from "./types.js";
-import { sendTaskCompletedWebhookDetailed } from "./webhook.js";
+import {
+    sendTaskCompletedWebhookDetailed,
+    sendTestWebhook,
+    validateDiscordWebhookUrl,
+    type WebhookDeliveryResult
+} from "./webhook.js";
 
 const MAX_WEBHOOK_BREAKERS = 16;
 const DEFAULT_FALLBACK_VERSION = "1.6.0";
 const MAX_VERSION_WALK_DEPTH = 5;
+const WORKSPACE_OVERRIDE_KEY_SET = new Set<string>(WORKSPACE_OVERRIDE_KEYS);
+const OPTIONAL_STRING_CONFIG_KEYS = new Set<string>([
+    "webhookUrl",
+    "customButtonLabel",
+    "customButtonUrl"
+]);
+const TAKEOVER_STATUS_TIMEOUT_MS = 250;
+const TAKEOVER_COMMAND_TIMEOUT_MS = 300;
+const TAKEOVER_POLL_INTERVAL_MS = 100;
+const TAKEOVER_POLL_TIMEOUT_MS = 1500;
+
+/**
+ * Parses `ANTIGRAVITY_SIDECAR_WEB_PORT` strictly as a decimal integer in `1..65535`.
+ * Returns `undefined` if unset, empty, malformed, or out of range.
+ */
+export function resolveSidecarWebPort(env: NodeJS.ProcessEnv): number | undefined {
+    const raw = env.ANTIGRAVITY_SIDECAR_WEB_PORT?.trim();
+    if (!raw || !/^\d+$/.test(raw)) {
+        return undefined;
+    }
+    const parsed = Number.parseInt(raw, 10);
+    if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65535) {
+        return undefined;
+    }
+    return parsed;
+}
 
 /**
  * Thrown by `RpcDaemon.start()` when another live daemon already owns the PID lock or IPC socket.
@@ -114,8 +156,8 @@ export function resolvePackageVersion(startDir?: string): string {
 export interface DaemonOptions {
     ipcPath?: string;
     throttleMs?: number;
-    rpcClient?: Client;
-    clientFactory?: () => Client;
+    rpcClient?: DiscordRpcClientLike;
+    clientFactory?: () => DiscordRpcClientLike;
     reconnectBaseMs?: number;
     reconnectMaxMs?: number;
     watchdogMs?: number;
@@ -133,18 +175,21 @@ export interface DaemonOptions {
     globalConfigPath?: string;
     enableGlobalConfigWatch?: boolean;
     sidecarMode?: boolean;
+    webUiPort?: number;
+    enableWebUi?: boolean;
     enableHostConfigCheck?: boolean;
     hostConfigPath?: string;
     hostConfigPollMs?: number;
     pluginDirName?: string;
     onHostDisabledExit?: () => void;
+    onYieldExit?: () => void;
     version?: string;
 }
 
 /**
  * Background daemon that orchestrates:
  * 1. The local IPC server listening for Antigravity hook events.
- * 2. The Discord RPC client (@xhayper/discord-rpc) connection with auto-reconnection.
+ * 2. The native Discord IPC client (NativeDiscordIpcClient) connection with auto-reconnection.
  * 3. The PresenceStateMachine for subagent arbitration and status mapping.
  * 4. Presence update rate limiting (2000ms throttle per Discord guidelines).
  * 5. Inactivity idle countdown timer (default 5 minutes).
@@ -160,7 +205,7 @@ export class RpcDaemon {
     private readonly watchdogMs: number;
     private readonly activeWatchdogMs: number;
     private readonly onWatchdogExit?: () => void;
-    private readonly clientFactory?: () => Client;
+    private readonly clientFactory?: () => DiscordRpcClientLike;
     private readonly hasCustomClient: boolean;
     private readonly webhookFetch?: typeof fetch;
     private readonly webhookTimeoutMs?: number;
@@ -170,21 +215,26 @@ export class RpcDaemon {
     private readonly globalConfigPath: string;
     private readonly enableGlobalConfigWatch: boolean;
     private readonly sidecarMode: boolean;
+    private readonly enableWebUi: boolean;
+    private readonly webUiPort?: number;
     private readonly enableHostConfigCheck: boolean;
     private readonly hostConfigPath?: string;
     private readonly hostConfigPollMs: number;
     private readonly pluginDirName?: string;
     private readonly onHostDisabledExit?: () => void;
+    private readonly onYieldExit?: () => void;
     private readonly version: string;
     private readonly envOverrides: Partial<PluginConfig>;
     private readonly webhookBreakers = new Map<string, CircuitBreaker>();
 
-    private rpcClient: Client;
+    private rpcClient: DiscordRpcClientLike;
+    private webUiServer: { port: number | null } | null = null;
     private globalConfigWatcher: GlobalConfigWatcher | null = null;
     private hostConfigPollTimer: NodeJS.Timeout | null = null;
     private startedAt = Date.now();
     private ownsPidLock = false;
     private isBooting = false;
+    private yieldShutdownTriggered = false;
     private liveIpcConversationsDuringBoot: Set<string> | null = null;
     private hookChain: Promise<void> = Promise.resolve();
     private connectPromise: Promise<void> | null = null;
@@ -217,11 +267,21 @@ export class RpcDaemon {
         this.globalConfigPath = options.globalConfigPath ?? getGlobalConfigPath();
         this.enableGlobalConfigWatch = Boolean(options.enableGlobalConfigWatch);
         this.sidecarMode = Boolean(options.sidecarMode);
+        this.enableWebUi = options.enableWebUi ?? (this.sidecarMode && options.webUiPort !== undefined);
+        this.webUiPort =
+            this.enableWebUi &&
+            typeof options.webUiPort === "number" &&
+            Number.isInteger(options.webUiPort) &&
+            options.webUiPort >= 0 &&
+            options.webUiPort <= 65535
+                ? options.webUiPort
+                : undefined;
         this.enableHostConfigCheck = Boolean(options.enableHostConfigCheck);
         this.hostConfigPath = options.hostConfigPath;
         this.hostConfigPollMs = options.hostConfigPollMs ?? 5000;
         this.pluginDirName = options.pluginDirName;
         this.onHostDisabledExit = options.onHostDisabledExit;
+        this.onYieldExit = options.onYieldExit;
         this.version = options.version ?? resolvePackageVersion();
 
         const trimmedPidFile = options.pidFile?.trim();
@@ -279,6 +339,7 @@ export class RpcDaemon {
      * suitable for IPC `__query: "status"` responses.
      */
     public getStatusSnapshot(): DaemonStatusSnapshot {
+        const connectedPipe = this.rpcClient?.connectedPipe;
         return {
             ...this.stateMachine.getStatusSnapshot(),
             version: this.version,
@@ -289,18 +350,308 @@ export class RpcDaemon {
             reconnectAttempt: this.reconnectAttempt,
             ipcPath: this.ipcServer.path,
             logEnabled: !this.logger.isSilent(),
-            webhookConfigured: Boolean(this.stateMachine.getEffectiveWebhookUrl())
+            webhookConfigured: Boolean(this.stateMachine.getEffectiveWebhookUrl()),
+            ...(connectedPipe ? { connectedPipe } : {}),
+            webUiEnabled: Boolean(this.webUiServer && this.webUiServer.port !== null)
         };
     }
 
-    private createNewClient(): Client {
+    /**
+     * Returns a sanitized snapshot of daemon, preview, workspace, config, and breaker state
+     * for the Control Center Web UI (never exposing raw webhookUrl tokens or unredacted home paths).
+     */
+    public getControlCenterState(): ControlCenterStateSnapshot {
+        const rawWebhookUrl = this.stateMachine.getEffectiveWebhookUrl();
+        const validWebhookUrl = validateDiscordWebhookUrl(rawWebhookUrl);
+        const webhook: WebhookStatusSummary = validWebhookUrl
+            ? { configured: true, host: new URL(validWebhookUrl).hostname }
+            : { configured: false };
+
+        const effectiveConfig: Partial<PluginConfig> = { ...this.stateMachine.config };
+        delete effectiveConfig.webhookUrl;
+
+        const webhookBreakers = Array.from(this.webhookBreakers.entries()).map(([urlHash, breaker]) => {
+            const snap = breaker.getSnapshot();
+            return {
+                id: urlHash.slice(0, 12),
+                open: snap.open,
+                failCount: snap.failCount,
+                remainingMs: snap.remainingMs
+            };
+        });
+
+        return {
+            daemon: this.getStatusSnapshot(),
+            preview: this.stateMachine.getCurrentActivity(),
+            workspaces: this.stateMachine.getControlCenterWorkspaceSnapshots(),
+            globalConfig: this.stateMachine.getGlobalConfigSnapshot(),
+            effectiveConfig,
+            envOverriddenKeys: this.stateMachine.getEnvOverriddenKeys(),
+            webhook,
+            webhookBreakers
+        };
+    }
+
+    /**
+     * Returns recent redacted daemon log lines and current logging enabled state.
+     */
+    public getRecentLogs(limit?: number): { lines: string[]; logEnabled: boolean } {
+        return {
+            lines: this.logger.getRecentLines(limit),
+            logEnabled: !this.logger.isSilent()
+        };
+    }
+
+    /**
+     * Forces a fresh Discord IPC reconnect and re-syncs current presence if connected.
+     */
+    public async forceReconnect(): Promise<{
+        ok: boolean;
+        discordConnected: boolean;
+        connectedPipe?: string;
+    }> {
+        if (this.isStopping) {
+            return { ok: false, discordConnected: false };
+        }
+
+        this.clearReconnectTimer();
+        this.reconnectAttempt = 0;
+
+        const prevConnect = this.connectPromise;
+        if (prevConnect) {
+            await prevConnect.catch(() => {});
+        }
+
+        if (!this.hasCustomClient) {
+            const oldClient = this.rpcClient;
+            this.detachRpcClientEvents(oldClient);
+            this._isConnected = false;
+            this.lastSentSignature = undefined;
+            try {
+                await oldClient?.destroy?.();
+            } catch {
+                // ignore
+            }
+            this.rpcClient = this.createNewClient();
+            this.setupRpcClientEvents();
+        } else {
+            this._isConnected = false;
+            this.lastSentSignature = undefined;
+            try {
+                await this.rpcClient?.destroy?.();
+            } catch {
+                // ignore
+            }
+        }
+
+        await this.connectDiscord();
+        if (this._isConnected) {
+            await this.reSyncPresence();
+        }
+
+        const connectedPipe = this.rpcClient?.connectedPipe;
+        return {
+            ok: this._isConnected,
+            discordConnected: this._isConnected,
+            ...(connectedPipe ? { connectedPipe } : {})
+        };
+    }
+
+    /**
+     * Clears Discord Rich Presence immediately on a best-effort basis and resets dedup cache.
+     */
+    public async clearPresenceNow(): Promise<{ ok: boolean }> {
+        this.clearThrottleTimer();
+        this.lastSentSignature = undefined;
+        if (this._isConnected && this.rpcClient.user?.clearActivity) {
+            try {
+                await this.rpcClient.user.clearActivity();
+            } catch {
+                // Best-effort clear only
+            }
+        }
+        return { ok: true };
+    }
+
+    /**
+     * Sends a diagnostic test embed to the effective global/env Discord webhook.
+     */
+    public async testWebhookNow(): Promise<WebhookDeliveryResult> {
+        return sendTestWebhook(this.stateMachine.getEffectiveWebhookUrl(), {
+            fetchImpl: this.webhookFetch,
+            timeoutMs: this.webhookTimeoutMs
+        });
+    }
+
+    private isMalformedConfigError(err: unknown): boolean {
+        return err instanceof Error && err.message.includes("malformed JSON");
+    }
+
+    /**
+     * Validates and atomically persists global or tracked-workspace config updates from the Control Center UI.
+     */
+    public saveConfigFromUi(
+        request: ConfigSaveRequest
+    ): { ok: true; state: ControlCenterStateSnapshot } | { ok: false; status: number; error: string } {
+        if (!request || typeof request !== "object" || Array.isArray(request)) {
+            return { ok: false, status: 400, error: "Invalid configuration save request." };
+        }
+        if (request.scope !== "global" && request.scope !== "workspace") {
+            return { ok: false, status: 400, error: "Invalid configuration scope." };
+        }
+        if (!request.updates || typeof request.updates !== "object" || Array.isArray(request.updates)) {
+            return { ok: false, status: 400, error: "Configuration updates must be a JSON object." };
+        }
+
+        const removeKeys = request.removeKeys;
+        if (
+            removeKeys !== undefined &&
+            (!Array.isArray(removeKeys) || removeKeys.some((key) => typeof key !== "string"))
+        ) {
+            return { ok: false, status: 400, error: "removeKeys must be an array of strings." };
+        }
+
+        const updateKeys = Object.keys(request.updates);
+        const touchedKeys = [...updateKeys, ...(removeKeys ?? [])];
+
+        for (const key of touchedKeys) {
+            if (!Object.prototype.hasOwnProperty.call(CONFIG_SCHEMA, key)) {
+                return { ok: false, status: 400, error: "Unknown configuration key." };
+            }
+            if (request.scope === "workspace" && !WORKSPACE_OVERRIDE_KEY_SET.has(key)) {
+                return {
+                    ok: false,
+                    status: 400,
+                    error: "Configuration key is not allowed in workspace scope."
+                };
+            }
+        }
+
+        const parsedUpdates: ConfigOverrides = {};
+        for (const key of updateKeys) {
+            const rawValue = request.updates[key];
+            if (key === "webhookUrl") {
+                if (typeof rawValue !== "string") {
+                    return { ok: false, status: 400, error: "Invalid webhookUrl value." };
+                }
+                const trimmed = rawValue.trim();
+                if (trimmed.length > 0 && !validateDiscordWebhookUrl(trimmed)) {
+                    return {
+                        ok: false,
+                        status: 400,
+                        error: "Invalid Discord webhook URL. Expected an https://discord.com/api/webhooks/<id>/<token> URL."
+                    };
+                }
+                if (trimmed.length > 0) {
+                    parsedUpdates.webhookUrl = trimmed;
+                }
+                continue;
+            }
+            if (key === "customButtonUrl") {
+                if (typeof rawValue !== "string") {
+                    return { ok: false, status: 400, error: "Invalid customButtonUrl value." };
+                }
+                const trimmed = rawValue.trim();
+                if (trimmed.length > 0 && !validateRpcButtonUrl(trimmed)) {
+                    return {
+                        ok: false,
+                        status: 400,
+                        error: "Invalid customButtonUrl. Expected an http:// or https:// URL (max 512 chars)."
+                    };
+                }
+                if (trimmed.length > 0) {
+                    parsedUpdates.customButtonUrl = trimmed;
+                }
+                continue;
+            }
+            if (OPTIONAL_STRING_CONFIG_KEYS.has(key)) {
+                if (typeof rawValue !== "string") {
+                    return { ok: false, status: 400, error: `Invalid value for ${key}.` };
+                }
+                const trimmed = rawValue.trim();
+                if (trimmed.length > 0) {
+                    (parsedUpdates as Record<string, unknown>)[key] = trimmed;
+                }
+                continue;
+            }
+
+            const entry = CONFIG_SCHEMA[key as ConfigKey];
+            const parsed = entry.parseJson(rawValue);
+            if (parsed === undefined) {
+                return { ok: false, status: 400, error: `Invalid value for ${key}.` };
+            }
+            (parsedUpdates as Record<string, unknown>)[key] = parsed;
+        }
+
+        if (request.scope === "workspace") {
+            const workspaceKey = typeof request.workspaceKey === "string" ? request.workspaceKey : "";
+            const cwd = this.stateMachine.getWorkspaceCwd(workspaceKey);
+            if (!cwd) {
+                return { ok: false, status: 400, error: "Unknown or inactive workspace key." };
+            }
+
+            try {
+                writeWorkspaceConfigAtomic(cwd, parsedUpdates, {
+                    removeKeys: removeKeys as Array<keyof PluginConfig> | undefined
+                });
+            } catch (err) {
+                if (this.isMalformedConfigError(err)) {
+                    return {
+                        ok: false,
+                        status: 400,
+                        error: "Existing config file contains malformed JSON; fix it manually before saving."
+                    };
+                }
+                return { ok: false, status: 500, error: "Failed to save workspace configuration." };
+            }
+
+            this.stateMachine.invalidateWorkspaceConfigCache(workspaceKey);
+            const refreshed = this.stateMachine.getCurrentActivity();
+            this.schedulePresenceUpdate(refreshed);
+            return { ok: true, state: this.getControlCenterState() };
+        }
+
+        let merged: Partial<PluginConfig>;
+        try {
+            merged = writeGlobalConfigAtomic(this.globalConfigPath, parsedUpdates, {
+                removeKeys: removeKeys as ConfigKey[] | undefined
+            });
+        } catch (err) {
+            if (this.isMalformedConfigError(err)) {
+                return {
+                    ok: false,
+                    status: 400,
+                    error: "Existing config file contains malformed JSON; fix it manually before saving."
+                };
+            }
+            return { ok: false, status: 500, error: "Failed to save global configuration." };
+        }
+
+        this.globalConfigWatcher?.markSelfWrite(merged);
+        const effectiveLogEnabled =
+            this.envOverrides.logEnabled ??
+            merged.logEnabled ??
+            DEFAULT_CONFIG.logEnabled ??
+            true;
+        if (this.hasConfiguredLogger) {
+            this.logger.setSilent(!effectiveLogEnabled);
+        }
+        const refreshed = this.stateMachine.updateGlobalConfig(merged);
+        if (this.stateMachine.getCurrentStatus() === PresenceStatus.WAITING_REVIEW) {
+            this.resetIdleTimer();
+        }
+        this.schedulePresenceUpdate(refreshed);
+        return { ok: true, state: this.getControlCenterState() };
+    }
+
+    private createNewClient(): DiscordRpcClientLike {
         if (this.clientFactory) {
             return this.clientFactory();
         }
-        return new Client({ clientId: this.config.clientId });
+        return new NativeDiscordIpcClient({ clientId: this.config.clientId });
     }
 
-    private detachRpcClientEvents(client?: Client): void {
+    private detachRpcClientEvents(client?: DiscordRpcClientLike): void {
         if (!client) return;
 
         try {
@@ -560,6 +911,117 @@ export class RpcDaemon {
         throw new DaemonAlreadyRunningError(existingPid);
     }
 
+    private async triggerYieldShutdown(): Promise<void> {
+        if (this.yieldShutdownTriggered) {
+            return;
+        }
+        this.yieldShutdownTriggered = true;
+        this.logger.info("Yielding ownership to incoming sidecar daemon");
+        try {
+            await this.stop();
+        } catch {
+            // ignore
+        }
+        try {
+            this.onYieldExit?.();
+        } catch {
+            // ignore
+        }
+    }
+
+    private async attemptSidecarTakeover(existingPid?: number): Promise<boolean> {
+        if (!this.pidLock) {
+            return false;
+        }
+
+        const statusRes = await sendIpcRequest<DaemonStatusSnapshot>(
+            { __query: "status" },
+            TAKEOVER_STATUS_TIMEOUT_MS,
+            this.ipcServer.path
+        );
+        if (!statusRes?.ok || !statusRes.data) {
+            return false;
+        }
+
+        const owner = statusRes.data;
+        const isHeadlessHook = owner.sidecarMode === false;
+        const isLegacySidecar = owner.sidecarMode === true && !owner.webUiEnabled;
+        if (!isHeadlessHook && !isLegacySidecar) {
+            return false;
+        }
+
+        const yieldRes = await sendIpcRequest(
+            { __command: "yield_to_sidecar" },
+            TAKEOVER_COMMAND_TIMEOUT_MS,
+            this.ipcServer.path
+        );
+
+        if (isLegacySidecar && yieldRes?.ok === false && yieldRes.error === "unsupported_command") {
+            this.logger.warn(
+                "Existing sidecar predates v2.0.0 Web UI (unsupported_command for yield_to_sidecar); restart Antigravity or the sidecar once after upgrading to v2.0.0."
+            );
+            return false;
+        }
+
+        if (!yieldRes?.ok) {
+            return false;
+        }
+
+        const deadline = Date.now() + TAKEOVER_POLL_TIMEOUT_MS;
+        while (Date.now() <= deadline) {
+            await new Promise((resolve) => setTimeout(resolve, TAKEOVER_POLL_INTERVAL_MS));
+            const retry = await this.pidLock.claimOwnership({
+                probeIpc: () => probeSocketActive(this.ipcServer.path, 50)
+            });
+
+            if (retry.reason === "security_error") {
+                this.logger.error("Refusing to start RPC daemon due to unsafe PID lock path");
+                this.logger.flush();
+                throw new Error(`Refusing unsafe PID lockfile path: ${this.pidLock.pidFile}`);
+            }
+
+            if (retry.acquired) {
+                this.ownsPidLock = true;
+                try {
+                    await this.ipcServer.start();
+                    this.logger.info("Took over ownership from existing daemon");
+                    return true;
+                } catch (err) {
+                    this.pidLock.releaseOwnership();
+                    this.ownsPidLock = false;
+                    if (!this.isAddrInUseError(err)) {
+                        throw err;
+                    }
+                    // IPC socket may still be closing; keep polling until deadline.
+                }
+            } else if (retry.reason === "unresponsive_pid") {
+                try {
+                    await this.ipcServer.start();
+                } catch (err) {
+                    if (!this.isAddrInUseError(err)) {
+                        throw err;
+                    }
+                    continue;
+                }
+                const forced = await this.pidLock.claimOwnership({ forceOverwriteStale: true });
+                if (!forced.acquired) {
+                    await this.ipcServer.stop();
+                    this.logger.error("Refusing to start RPC daemon due to unsafe PID lock path");
+                    this.logger.flush();
+                    throw new Error(`Refusing unsafe PID lockfile path: ${this.pidLock.pidFile}`);
+                }
+                this.ownsPidLock = true;
+                this.logger.info("Took over ownership from existing daemon");
+                return true;
+            }
+        }
+
+        this.logger.warn(
+            `Timed out waiting for existing daemon (PID ${existingPid ?? "unknown"}) to yield ownership`
+        );
+        return false;
+    }
+
     private async claimLockAndBindIpc(initialPayload: HookPayload | null): Promise<void> {
         this.ipcServer.onMessage = async (payload: HookPayload) => {
             if (this.liveIpcConversationsDuringBoot) {
@@ -576,6 +1038,18 @@ export class RpcDaemon {
             }
         };
         this.ipcServer.onQuery = () => this.getStatusSnapshot() as unknown as Record<string, unknown>;
+        this.ipcServer.onCommand = (cmd: IpcCommandPayload) => {
+            if (cmd.__command === "yield_to_sidecar") {
+                if (this.sidecarMode === false) {
+                    setImmediate(() => {
+                        void this.triggerYieldShutdown();
+                    });
+                    return true;
+                }
+                return false;
+            }
+            return false;
+        };
 
         if (!this.pidLock) {
             await this.ipcServer.start();
@@ -593,6 +1067,12 @@ export class RpcDaemon {
         }
 
         if (claim.reason === "already_running") {
+            if (this.sidecarMode && this.webUiPort !== undefined) {
+                const tookOver = await this.attemptSidecarTakeover(claim.existingPid);
+                if (tookOver) {
+                    return;
+                }
+            }
             await this.forwardInitialPayloadAndYield(initialPayload, claim.existingPid);
         }
 
@@ -1157,6 +1637,7 @@ export async function runStandaloneDaemon(options?: {
     const pidFile = resolveDefaultPidFilePath({ env });
     const logFile = resolveDefaultLogFilePath({ env });
 
+    const webUiPort = sidecarMode ? resolveSidecarWebPort(env) : undefined;
     const daemon = new RpcDaemon(loaded.config, {
         watchdogMs: loaded.watchdogMs,
         subagentTtlMs: loaded.subagentTtlMs,
@@ -1167,9 +1648,11 @@ export async function runStandaloneDaemon(options?: {
         globalConfigPath,
         enableGlobalConfigWatch: true,
         sidecarMode,
+        webUiPort,
         enableHostConfigCheck,
         onWatchdogExit: () => process.exit(0),
-        onHostDisabledExit: () => process.exit(0)
+        onHostDisabledExit: () => process.exit(0),
+        onYieldExit: () => process.exit(0)
     });
 
     let disposeSignals: () => void = () => {};
