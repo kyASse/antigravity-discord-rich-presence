@@ -2043,9 +2043,21 @@ main().catch((err) => {
             args: string[];
             restart_policy: string;
             has_web_ui: boolean;
+            ui_config?: {
+                display_name?: string;
+                views?: Array<{
+                    title?: string;
+                    path?: string;
+                    entrypoint?: string;
+                }>;
+            };
         };
         assert.equal(manifest.restart_policy, "on_failure");
-        assert.equal(manifest.has_web_ui, false);
+        assert.equal(manifest.has_web_ui, true);
+        assert.equal(
+            manifest.ui_config?.views?.[0]?.entrypoint,
+            "SIDECAR_UI_ENTRYPOINT_AUX_PANE"
+        );
         assert.equal(manifest.command, "node");
         assert.equal(manifest.args[0], "main.mjs");
     });

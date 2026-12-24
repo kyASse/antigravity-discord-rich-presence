@@ -15,9 +15,11 @@ const LAYER_L1 = new Set([
     "git",
     "techstack",
     "webhook",
-    "ipc"
+    "ipc",
+    "discord-ipc",
+    "web-ui-html"
 ]);
-const LAYER_L2 = new Set(["config", "state"]);
+const LAYER_L2 = new Set(["config", "state", "web-ui-server"]);
 const LAYER_L3 = new Set(["dispatch", "daemon", "cli"]);
 
 const OFFICIAL_PLUGIN_KEYS = new Set([
@@ -545,10 +547,17 @@ describe("Architecture Fitness Gate", () => {
         }
     });
 
-    it("forbids src/cli.ts from importing daemon.ts, dispatch.ts, or @xhayper/discord-rpc", () => {
+    it("forbids src/cli.ts from importing daemon.ts, dispatch.ts, discord-ipc.ts, web-ui-server.ts, web-ui-html.ts, or @xhayper/discord-rpc", () => {
         const entry = srcModules.get("cli");
         assert.ok(entry, "Missing src/cli.ts");
 
+        const forbiddenLocal = new Set([
+            "daemon",
+            "dispatch",
+            "discord-ipc",
+            "web-ui-server",
+            "web-ui-html"
+        ]);
         for (const imp of entry.imports) {
             assert.notEqual(
                 imp.specifier,
@@ -557,18 +566,18 @@ describe("Architecture Fitness Gate", () => {
             );
             const target = resolveLocalModuleName(entry.filePath, imp.specifier);
             assert.ok(
-                target !== "daemon" && target !== "dispatch",
+                target === null || !forbiddenLocal.has(target),
                 `src/cli.ts must never import src/${target}.ts`
             );
         }
     });
 
-    it("keeps package.json#dependencies strictly limited to @xhayper/discord-rpc", () => {
+    it("keeps package.json#dependencies empty (zero runtime dependencies)", () => {
         const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "package.json"), "utf8")) as {
             dependencies?: Record<string, string>;
         };
         const depNames = Object.keys(pkg.dependencies ?? {});
-        assert.deepEqual(depNames, ["@xhayper/discord-rpc"]);
+        assert.deepEqual(depNames, []);
     });
 
     it("validates hooks.json structure, uniqueness, and dispatch target", () => {
@@ -661,6 +670,14 @@ describe("Architecture Fitness Gate", () => {
             args?: unknown;
             restart_policy?: unknown;
             has_web_ui?: unknown;
+            ui_config?: {
+                display_name?: unknown;
+                views?: Array<{
+                    title?: unknown;
+                    path?: unknown;
+                    entrypoint?: unknown;
+                }>;
+            };
         };
 
         assert.equal(typeof sidecar.command, "string");
@@ -671,7 +688,27 @@ describe("Architecture Fitness Gate", () => {
             assert.ok((arg as string).trim().length > 0);
         }
         assert.equal(sidecar.restart_policy, "on_failure");
-        assert.equal(sidecar.has_web_ui, false);
+        assert.equal(sidecar.has_web_ui, true);
+        assert.equal(typeof sidecar.ui_config?.display_name, "string");
+        assert.ok(
+            (sidecar.ui_config!.display_name as string).trim().length > 0,
+            "sidecar.json ui_config.display_name must be non-empty"
+        );
+        assert.ok(
+            Array.isArray(sidecar.ui_config?.views) && sidecar.ui_config.views.length > 0,
+            "sidecar.json ui_config.views must contain at least one view"
+        );
+        const auxPaneView = sidecar.ui_config!.views.find(
+            (view) => view.entrypoint === "SIDECAR_UI_ENTRYPOINT_AUX_PANE"
+        );
+        assert.ok(
+            auxPaneView,
+            'sidecar.json ui_config.views must include an entry with entrypoint "SIDECAR_UI_ENTRYPOINT_AUX_PANE"'
+        );
+        assert.equal(typeof auxPaneView.title, "string");
+        assert.ok((auxPaneView.title as string).trim().length > 0, "sidecar.json view title must be non-empty");
+        assert.equal(typeof auxPaneView.path, "string");
+        assert.ok((auxPaneView.path as string).trim().length > 0, "sidecar.json view path must be non-empty");
 
         const scriptArg = (sidecar.args as string[])[0];
         const scriptPath = path.resolve(sidecarDir, scriptArg);
