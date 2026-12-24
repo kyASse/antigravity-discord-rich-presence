@@ -2404,6 +2404,101 @@ main().catch((err) => {
         }
     });
 
+    it("logs a v2.0.0 restart hint when a real v1.6.0 sidecar replies { ok: true } to yield_to_sidecar and stays alive", async () => {
+        const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "agy-daemon-v160-sc-"));
+        const testPipe = process.platform === "win32"
+            ? `\\\\.\\pipe\\agy-daemon-v160-sc-${process.pid}-${Date.now()}`
+            : path.join(tmpRoot, "daemon.sock");
+        const pidFile = path.join(tmpRoot, "daemon.pid");
+        const logFile = path.join(tmpRoot, "new-sidecar.log");
+
+        const legacyHolder = spawn(process.execPath, ["-e", "setTimeout(() => {}, 20_000)"], {
+            stdio: "ignore"
+        });
+
+        const sockets = new Set<net.Socket>();
+        let yieldRequestCount = 0;
+        // Real v1.6.0 IPC server had no __command branch, so unknown commands fell through to onMessage and returned { ok: true }.
+        const legacyRawServer = net.createServer((socket) => {
+            sockets.add(socket);
+            let buf = "";
+            socket.on("data", (chunk) => {
+                buf += chunk.toString("utf8");
+                const lines = buf.split("\n");
+                buf = lines.pop() ?? "";
+                for (const line of lines) {
+                    const trimmed = line.trim();
+                    if (!trimmed) continue;
+                    const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+                    if (parsed.__query === "status") {
+                        socket.write(
+                            JSON.stringify({
+                                ok: true,
+                                data: { sidecarMode: true, pid: legacyHolder.pid }
+                            }) + "\n"
+                        );
+                    } else {
+                        if (parsed.__command === "yield_to_sidecar") {
+                            yieldRequestCount += 1;
+                        }
+                        socket.write(JSON.stringify({ ok: true }) + "\n");
+                    }
+                }
+            });
+            socket.on("error", () => sockets.delete(socket));
+            socket.on("close", () => sockets.delete(socket));
+        });
+
+        const newSidecar = new RpcDaemon(DEFAULT_CONFIG, {
+            ipcPath: testPipe,
+            pidFile,
+            logFile,
+            throttleMs: 0,
+            sidecarMode: true,
+            webUiPort: 43127,
+            env: {},
+            rpcClient: {
+                login: async () => {},
+                destroy: async () => {},
+                user: { setActivity: async () => {}, clearActivity: async () => {} }
+            } as any
+        });
+
+        try {
+            assert.ok(legacyHolder.pid && legacyHolder.pid > 0);
+            fs.writeFileSync(
+                pidFile,
+                JSON.stringify({ pid: legacyHolder.pid, token: "v160-tok", startedAt: Date.now() }),
+                "utf8"
+            );
+            await new Promise<void>((resolve, reject) => {
+                legacyRawServer.once("error", reject);
+                legacyRawServer.listen(testPipe, () => resolve());
+            });
+
+            await assert.rejects(
+                () => newSidecar.start(),
+                (err: unknown) => err instanceof DaemonAlreadyRunningError && err.existingPid === legacyHolder.pid
+            );
+            assert.equal(yieldRequestCount, 1);
+            assert.equal(newSidecar.ipcServer.isListening, false);
+            assert.equal(isPidAlive(legacyHolder.pid), true);
+
+            const logContent = fs.readFileSync(logFile, "utf8");
+            assert.match(logContent, /\[WARN\]/);
+            assert.match(logContent, /restart/i);
+            assert.match(logContent, /v2\.0\.0/i);
+        } finally {
+            for (const sock of sockets) {
+                sock.destroy();
+            }
+            await new Promise<void>((resolve) => legacyRawServer.close(() => resolve()));
+            await newSidecar.stop();
+            await terminateChildAndWait(legacyHolder);
+            fs.rmSync(tmpRoot, { recursive: true, force: true });
+        }
+    });
+
     it("does not send yield_to_sidecar when existing owner already has sidecarMode and webUiEnabled true", async () => {
         const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "agy-daemon-v2-sc-"));
         const testPipe = process.platform === "win32"

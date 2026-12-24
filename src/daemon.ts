@@ -1016,9 +1016,15 @@ export class RpcDaemon {
             }
         }
 
-        this.logger.warn(
-            `Timed out waiting for existing daemon (PID ${existingPid ?? "unknown"}) to yield ownership`
-        );
+        if (isLegacySidecar) {
+            this.logger.warn(
+                `Existing sidecar (PID ${existingPid ?? "unknown"}) predates v2.0.0 Web UI and did not yield; restart Antigravity or the sidecar once after upgrading to v2.0.0.`
+            );
+        } else {
+            this.logger.warn(
+                `Timed out waiting for existing daemon (PID ${existingPid ?? "unknown"}) to yield ownership`
+            );
+        }
         return false;
     }
 
