@@ -15,7 +15,7 @@ export {
     type TechStackIconsSetting
 } from "./config-schema.js";
 
-import type { PrivacyProfile } from "./config-schema.js";
+import type { PluginConfig, PrivacyProfile } from "./config-schema.js";
 
 export interface HookPayload {
     event: string;
@@ -64,6 +64,36 @@ export interface IpcQueryPayload {
     __query: "status";
 }
 
+export interface IpcCommandPayload {
+    __command: "yield_to_sidecar";
+}
+
+export type ConfigScopeTarget = "global" | "workspace";
+
+export interface WebhookStatusSummary {
+    configured: boolean;
+    host?: string;
+}
+
+export interface BreakerHealthSummary {
+    open: boolean;
+    failCount: number;
+    remainingMs: number;
+}
+
+export interface WorkspaceSummaryItem {
+    key: string;
+    name: string;
+    displayPath: string;
+    branch?: string;
+    status: PresenceStatus;
+    activeSubagents: number;
+    effectivePrivacyProfile: PrivacyProfile;
+    hasWorkspaceConfig: boolean;
+    workspaceOverrides: Partial<PluginConfig>;
+    gitBreaker: BreakerHealthSummary;
+}
+
 export interface StateStatusSnapshot {
     status: PresenceStatus;
     activeWorkspaces: number;
@@ -84,6 +114,26 @@ export interface DaemonStatusSnapshot extends StateStatusSnapshot {
     ipcPath: string;
     logEnabled: boolean;
     webhookConfigured: boolean;
+    connectedPipe?: string;
+    webUiEnabled?: boolean;
+}
+
+export interface ControlCenterStateSnapshot {
+    daemon: DaemonStatusSnapshot;
+    preview: PresenceActivity | null;
+    workspaces: WorkspaceSummaryItem[];
+    globalConfig: Partial<PluginConfig>;
+    effectiveConfig: Partial<PluginConfig>;
+    envOverriddenKeys: string[];
+    webhook: WebhookStatusSummary;
+    webhookBreakers: Array<{ id: string; open: boolean; failCount: number; remainingMs: number }>;
+}
+
+export interface ConfigSaveRequest {
+    scope: ConfigScopeTarget;
+    workspaceKey?: string;
+    updates: Record<string, unknown>;
+    removeKeys?: string[];
 }
 
 /**

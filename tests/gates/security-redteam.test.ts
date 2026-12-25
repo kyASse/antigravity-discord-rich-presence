@@ -406,4 +406,35 @@ describe("Security Redteam Gate", () => {
             }
         }
     });
+
+    it("enforces strict 127.0.0.1 loopback binding and browser-security checks in src/web-ui-server.ts", () => {
+        const webUiSrc = fs.readFileSync(path.join(REPO_ROOT, "src/web-ui-server.ts"), "utf8");
+        const stripped = stripComments(webUiSrc);
+
+        const hasDirectLoopbackListen = /\.listen\s*\([^)]*["']127\.0\.0\.1["']/.test(stripped);
+        const hasConstLoopbackListen =
+            /\bLOOPBACK_HOST\s*=\s*["']127\.0\.0\.1["']/.test(stripped) &&
+            /\.listen\s*\([^)]*\bLOOPBACK_HOST\b/.test(stripped);
+        assert.ok(
+            hasDirectLoopbackListen || hasConstLoopbackListen,
+            'src/web-ui-server.ts must call .listen(..., "127.0.0.1")'
+        );
+
+        assert.equal(
+            /\.listen\s*\([^)]*["'](?:0\.0\.0\.0|::)["']/.test(stripped),
+            false,
+            'src/web-ui-server.ts must never bind .listen to "0.0.0.0" or "::"'
+        );
+        assert.equal(
+            /["'](?:0\.0\.0\.0|::)["']/.test(stripped),
+            false,
+            'src/web-ui-server.ts must not contain "0.0.0.0" or "::" bind literals'
+        );
+
+        assert.match(stripped, /\btimingSafeEqual\b/, "src/web-ui-server.ts must verify CSRF via timingSafeEqual");
+        assert.match(stripped, /x-agy-csrf-token/i, "src/web-ui-server.ts must check X-Agy-Csrf-Token");
+        assert.match(stripped, /sec-fetch-site/i, "src/web-ui-server.ts must check Sec-Fetch-Site");
+        assert.match(stripped, /\bheaders\.origin\b/i, "src/web-ui-server.ts must check Origin header");
+        assert.match(stripped, /\bheaders\.host\b/i, "src/web-ui-server.ts must check Host header");
+    });
 });

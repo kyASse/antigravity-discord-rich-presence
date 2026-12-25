@@ -1,7 +1,11 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { resolveSafeWatchDir } from "./fs-atomic.js";
+import {
+    assertNoSymlinkInChainSync,
+    resolveSafeWatchDir,
+    writeFileAtomicSync
+} from "./fs-atomic.js";
 import {
     CONFIG_SCHEMA,
     ConfigFingerprintTracker,
@@ -15,6 +19,7 @@ import {
     parseConfigOverridesFromEnv,
     toPluginOverrides,
     toWorkspaceOverrides,
+    type ConfigKey,
     type ConfigOverrides
 } from "./config-schema.js";
 import type { PluginConfig } from "./types.js";
@@ -54,9 +59,66 @@ export interface GlobalConfigWatcherOptions {
 }
 
 const DEFAULT_WATCH_DEBOUNCE_MS = 150;
+const ALL_CONFIG_KEYS = new Set<string>(Object.keys(CONFIG_SCHEMA));
+const WORKSPACE_OVERRIDE_KEY_SET = new Set<string>(WORKSPACE_OVERRIDE_KEYS);
 
 function isEnoent(err: unknown): boolean {
     return (err as NodeJS.ErrnoException | null)?.code === "ENOENT";
+}
+
+function readExistingObjectStrictForWrite(filePath: string): Record<string, unknown> {
+    assertNoSymlinkInChainSync(filePath, { expectDir: false });
+
+    let raw: string;
+    try {
+        raw = fs.readFileSync(filePath, "utf-8").replace(/^\uFEFF/, "");
+    } catch (err) {
+        if (isEnoent(err)) {
+            return {};
+        }
+        throw err;
+    }
+
+    if (raw.trim().length === 0) {
+        return {};
+    }
+
+    let parsed: unknown;
+    try {
+        parsed = JSON.parse(raw);
+    } catch {
+        throw new Error(`Refusing to overwrite malformed JSON config (${path.basename(filePath)})`);
+    }
+
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new Error(
+            `Refusing to overwrite malformed JSON config (${path.basename(filePath)}): expected a JSON object`
+        );
+    }
+
+    return parsed as Record<string, unknown>;
+}
+
+function applyRemoveKeys<K extends ConfigKey>(
+    merged: ConfigOverrides,
+    removeKeys: ReadonlyArray<K> | undefined,
+    allowedKeys: ReadonlySet<string>,
+    parsedUpdates: ConfigOverrides
+): void {
+    if (!removeKeys || removeKeys.length === 0) {
+        return;
+    }
+    const hasExplicitPrivacy =
+        parsedUpdates.privacyProfile !== undefined || parsedUpdates.privacyMode !== undefined;
+    for (const key of removeKeys) {
+        if (!allowedKeys.has(key)) {
+            continue;
+        }
+        delete merged[key];
+        if (key === "privacyProfile" && !hasExplicitPrivacy) {
+            delete merged.privacyMode;
+        }
+    }
 }
 
 function matchesWatchedFilename(
@@ -133,6 +195,62 @@ export function loadConfigFileStrict(filePath: string): StrictConfigLoadResult {
  */
 export function loadConfigFile(filePath: string): ConfigOverrides {
     return loadConfigFileStrict(filePath).overrides;
+}
+
+/**
+ * Atomically merges validated global config updates into `filePath` (`0o600`, symlink/hardlink safe),
+ * preserving existing valid keys omitted from `updates` and removing keys in `options.removeKeys`.
+ * Throws instead of overwriting non-empty malformed or non-object JSON.
+ */
+export function writeGlobalConfigAtomic(
+    filePath: string,
+    updates: Partial<ConfigOverrides>,
+    options?: { removeKeys?: ConfigKey[] }
+): Partial<PluginConfig> {
+    const resolvedPath = path.resolve(filePath);
+    const existing = readExistingObjectStrictForWrite(resolvedPath);
+    const existingOverrides = parseConfigObject(existing);
+    const parsedUpdates = parseConfigObject(updates);
+
+    const merged: ConfigOverrides = {
+        ...existingOverrides,
+        ...parsedUpdates
+    };
+    applyRemoveKeys(merged, options?.removeKeys, ALL_CONFIG_KEYS, parsedUpdates);
+
+    writeFileAtomicSync(resolvedPath, `${JSON.stringify(merged, null, 2)}\n`, { mode: 0o600 });
+    return toPluginOverrides(merged);
+}
+
+/**
+ * Atomically merges validated workspace-scoped config updates into `<cwd>/.agents/discord-rpc.json`
+ * (`0o600`, symlink/hardlink safe), strictly limiting keys to `WORKSPACE_OVERRIDE_KEYS`.
+ * Throws instead of overwriting non-empty malformed or non-object JSON.
+ */
+export function writeWorkspaceConfigAtomic(
+    cwd: string,
+    updates: Partial<ConfigOverrides>,
+    options?: { removeKeys?: Array<keyof PluginConfig> }
+): Partial<PluginConfig> {
+    const filePath = getWorkspaceConfigPath(cwd);
+    const agentsDir = path.dirname(filePath);
+    assertNoSymlinkInChainSync(agentsDir, { expectDir: true });
+
+    const existing = readExistingObjectStrictForWrite(filePath);
+    const existingWs = toWorkspaceOverrides(parseConfigObject(existing));
+    const parsedUpdates = toWorkspaceOverrides(parseConfigObject(updates));
+
+    const merged: ConfigOverrides = {
+        ...existingWs,
+        ...parsedUpdates
+    };
+    applyRemoveKeys(merged, options?.removeKeys, WORKSPACE_OVERRIDE_KEY_SET, parsedUpdates);
+    const filtered = toWorkspaceOverrides(merged);
+
+    assertNoSymlinkInChainSync(agentsDir, { expectDir: true });
+    fs.mkdirSync(agentsDir, { recursive: true });
+    writeFileAtomicSync(filePath, `${JSON.stringify(filtered, null, 2)}\n`, { mode: 0o600 });
+    return filtered;
 }
 
 /**
@@ -243,6 +361,10 @@ export class GlobalConfigWatcher {
         } catch {
             // Degrade cleanly when the parent directory does not exist or cannot be watched.
         }
+    }
+
+    public markSelfWrite(objOrRaw: unknown): string {
+        return this.tracker.markSelfWrite(objOrRaw);
     }
 
     public stop(): void {

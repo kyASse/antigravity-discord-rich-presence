@@ -4,7 +4,12 @@ import path from "node:path";
 import fs from "node:fs";
 import os from "node:os";
 import { execFileSync } from "node:child_process";
-import { PresenceStateMachine } from "../src/state";
+import {
+    DEFAULT_WORKSPACE_KEY,
+    PresenceStateMachine,
+    normalizeWorkspaceKey,
+    toPublicWorkspaceId
+} from "../src/state";
 import { PresenceStatus, DEFAULT_CONFIG, type CompletedTurnSummary } from "../src/types";
 import type { GitInfoResult } from "../src/git";
 
@@ -1934,6 +1939,281 @@ describe("Presence State Machine", () => {
                 envSm.getEffectiveWebhookUrl(),
                 "https://discord.com/api/webhooks/222/env-wins"
             );
+        } finally {
+            fs.rmSync(wsDir, { recursive: true, force: true });
+        }
+    });
+
+    it("builds redacted, winning-first workspace snapshots for Control Center", async () => {
+        const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), "cc-snap-home-"));
+        const dirA = path.join(fakeHome, "projects", "alpha-app");
+        const dirB = path.join(fakeHome, "projects", "beta-app");
+        const dirC = path.join(fakeHome, "projects", "gamma-bad");
+        fs.mkdirSync(path.join(dirA, ".agents"), { recursive: true });
+        fs.mkdirSync(dirB, { recursive: true });
+        fs.mkdirSync(path.join(dirC, ".agents"), { recursive: true });
+
+        try {
+            fs.writeFileSync(
+                path.join(dirA, ".agents", "discord-rpc.json"),
+                JSON.stringify({
+                    privacyProfile: "stealth",
+                    webhookUrl: "https://discord.com/api/webhooks/999/ws-secret",
+                    logEnabled: false,
+                    clientId: "999999",
+                    idleTimeoutSeconds: 45
+                }),
+                "utf-8"
+            );
+            fs.writeFileSync(path.join(dirC, ".agents", "discord-rpc.json"), "{bad json", "utf-8");
+
+            let fakeNow = 100_000;
+            const sm = new PresenceStateMachine(
+                {
+                    ...DEFAULT_CONFIG,
+                    privacyProfile: "balanced",
+                    webhookUrl: "https://discord.com/api/webhooks/111/global-secret"
+                },
+                {
+                    now: () => fakeNow,
+                    gitProbe: async (cwd) => {
+                        if (cwd === dirA) {
+                            return { info: { repoName: "alpha-repo", branch: "main" }, timedOut: false };
+                        }
+                        if (cwd === dirB) {
+                            return { info: { repoName: "beta-repo", branch: "feat/ui" }, timedOut: false };
+                        }
+                        return { info: {}, timedOut: true };
+                    }
+                }
+            );
+
+            // Workspace A: THINKING with 1 subagent, valid workspace config (stealth)
+            await sm.handleHook({ event: "PreInvocation", conversationId: "main-a", cwd: dirA });
+            await sm.handleHook({ event: "PreInvocation", conversationId: "sub-a", isSubagent: true, cwd: dirA });
+
+            // Workspace B: EXECUTING_TOOL -> wins arbitration even though updated slightly earlier or later
+            fakeNow = 101_000;
+            await sm.handleHook({
+                event: "PreToolUse",
+                conversationId: "main-b",
+                cwd: dirB,
+                toolName: "read_file",
+                toolArgs: { Path: "index.ts" }
+            });
+
+            // Workspace C: STOPPED with malformed workspace config and 1 git timeout
+            fakeNow = 102_000;
+            await sm.handleHook({
+                event: "Stop",
+                conversationId: "main-c",
+                cwd: dirC,
+                terminationReason: "USER_CANCELED"
+            });
+
+            // Default workspace with STOPPED session should be excluded
+            await sm.handleHook({
+                event: "Stop",
+                conversationId: "default-stopped",
+                terminationReason: "USER_CANCELED"
+            });
+
+            const snapshots = sm.getControlCenterWorkspaceSnapshots(fakeHome);
+            assert.equal(snapshots.length, 3);
+            assert.equal(snapshots[0].key, toPublicWorkspaceId(normalizeWorkspaceKey(dirB)));
+            assert.match(snapshots[0].key, /^ws_[0-9a-f]{16}$/);
+            assert.equal(snapshots[0].name, "beta-repo");
+            assert.equal(snapshots[0].branch, "feat/ui");
+            assert.equal(snapshots[0].status, PresenceStatus.EXECUTING_TOOL);
+            assert.equal(snapshots[0].activeSubagents, 0);
+            assert.equal(snapshots[0].effectivePrivacyProfile, "balanced");
+            assert.equal(snapshots[0].hasWorkspaceConfig, false);
+            assert.deepEqual(snapshots[0].workspaceOverrides, {});
+            assert.deepEqual(snapshots[0].gitBreaker, { open: false, failCount: 0, remainingMs: 0 });
+            assert.ok(snapshots[0].displayPath.startsWith("<USER_HOME>"));
+            assert.ok(!snapshots[0].displayPath.includes(fakeHome));
+
+            // Second is gamma-bad (most-recently-updated non-winner: updatedAt = 102_000)
+            assert.equal(snapshots[1].key, toPublicWorkspaceId(normalizeWorkspaceKey(dirC)));
+            assert.match(snapshots[1].key, /^ws_[0-9a-f]{16}$/);
+            assert.equal(snapshots[1].name, "gamma-bad");
+            assert.equal(snapshots[1].hasWorkspaceConfig, false);
+            assert.deepEqual(snapshots[1].workspaceOverrides, {});
+            assert.equal(snapshots[1].gitBreaker.failCount, 1);
+            assert.equal(snapshots[1].gitBreaker.open, false);
+            assert.equal(snapshots[1].branch, undefined);
+
+            // Third is alpha-app (updatedAt = 100_000)
+            assert.equal(snapshots[2].key, toPublicWorkspaceId(normalizeWorkspaceKey(dirA)));
+            assert.match(snapshots[2].key, /^ws_[0-9a-f]{16}$/);
+            assert.equal(snapshots[2].name, "alpha-repo");
+            assert.equal(snapshots[2].branch, "main");
+            assert.equal(snapshots[2].status, PresenceStatus.THINKING);
+            assert.equal(snapshots[2].activeSubagents, 1);
+            assert.equal(snapshots[2].effectivePrivacyProfile, "stealth");
+            assert.equal(snapshots[2].hasWorkspaceConfig, true);
+            assert.deepEqual(snapshots[2].workspaceOverrides, {
+                privacyProfile: "stealth",
+                privacyMode: true,
+                idleTimeoutSeconds: 45
+            });
+
+            for (const [snap, folder] of [
+                [snapshots[0], "beta-app"],
+                [snapshots[1], "gamma-bad"],
+                [snapshots[2], "alpha-app"]
+            ] as const) {
+                assert.equal(snap.key.toLowerCase().includes(folder), false);
+                assert.equal(snap.key.includes("/"), false);
+                assert.equal(snap.key.includes("\\"), false);
+            }
+
+            const serialized = JSON.stringify(snapshots);
+            const lowerSerialized = serialized.toLowerCase();
+            for (const variant of new Set([
+                fakeHome,
+                fakeHome.replace(/\\/g, "/"),
+                fakeHome.replace(/\//g, "\\"),
+                JSON.stringify(fakeHome).slice(1, -1)
+            ])) {
+                assert.ok(!lowerSerialized.includes(variant.toLowerCase()), `Leaked fakeHome variant: ${variant}`);
+            }
+            assert.ok(!serialized.includes("ws-secret"));
+            assert.ok(!serialized.includes("global-secret"));
+
+            // Active DEFAULT_WORKSPACE_KEY is included without leaking process.cwd()
+            await sm.handleHook({ event: "PreInvocation", conversationId: "default-active" });
+            const withDefault = sm.getControlCenterWorkspaceSnapshots(fakeHome);
+            const defaultItem = withDefault.find((w) => w.key === DEFAULT_WORKSPACE_KEY);
+            assert.ok(defaultItem);
+            assert.equal(defaultItem.hasWorkspaceConfig, false);
+            assert.deepEqual(defaultItem.workspaceOverrides, {});
+            assert.ok(!defaultItem.displayPath.includes(process.cwd()));
+        } finally {
+            fs.rmSync(fakeHome, { recursive: true, force: true });
+        }
+    });
+
+    it("invalidates workspace config cache immediately for target or all workspaces", async () => {
+        const dirA = fs.mkdtempSync(path.join(os.tmpdir(), "ws-inv-a-"));
+        const dirB = fs.mkdtempSync(path.join(os.tmpdir(), "ws-inv-b-"));
+        try {
+            fs.mkdirSync(path.join(dirA, ".agents"), { recursive: true });
+            fs.mkdirSync(path.join(dirB, ".agents"), { recursive: true });
+            fs.writeFileSync(
+                path.join(dirA, ".agents", "discord-rpc.json"),
+                JSON.stringify({ privacyProfile: "showcase", idleTimeoutSeconds: 60 }),
+                "utf-8"
+            );
+            fs.writeFileSync(
+                path.join(dirB, ".agents", "discord-rpc.json"),
+                JSON.stringify({ privacyProfile: "showcase", idleTimeoutSeconds: 70 }),
+                "utf-8"
+            );
+
+            // Use small timestamp (< 5000ms TTL) to ensure invalidation works even near epoch 0
+            const sm = new PresenceStateMachine(DEFAULT_CONFIG, { now: () => 1_000 });
+            await sm.handleHook({ event: "PreInvocation", conversationId: "c-a", cwd: dirA });
+            assert.equal(sm.getActiveIdleTimeoutSeconds(), 60);
+
+            fs.writeFileSync(
+                path.join(dirA, ".agents", "discord-rpc.json"),
+                JSON.stringify({ privacyProfile: "stealth", idleTimeoutSeconds: 15 }),
+                "utf-8"
+            );
+            // Still cached before invalidation
+            assert.equal(sm.getActiveIdleTimeoutSeconds(), 60);
+
+            // Invalidating an unrelated workspace keeps dirA cached
+            sm.invalidateWorkspaceConfigCache(normalizeWorkspaceKey(dirB));
+            assert.equal(sm.getActiveIdleTimeoutSeconds(), 60);
+
+            // Invalidating dirA by internal normalized key refreshes immediately
+            sm.invalidateWorkspaceConfigCache(normalizeWorkspaceKey(dirA));
+            assert.equal(sm.getActiveIdleTimeoutSeconds(), 15);
+            assert.equal(sm.getCurrentActivity()?.details, "Working in Antigravity");
+
+            // Invalidating dirA by opaque public ID also refreshes immediately
+            fs.writeFileSync(
+                path.join(dirA, ".agents", "discord-rpc.json"),
+                JSON.stringify({ privacyProfile: "showcase", idleTimeoutSeconds: 77 }),
+                "utf-8"
+            );
+            sm.invalidateWorkspaceConfigCache(toPublicWorkspaceId(normalizeWorkspaceKey(dirA)));
+            assert.equal(sm.getActiveIdleTimeoutSeconds(), 77);
+
+            // Invalidating all workspaces refreshes again
+            fs.writeFileSync(
+                path.join(dirA, ".agents", "discord-rpc.json"),
+                JSON.stringify({ privacyProfile: "balanced", idleTimeoutSeconds: 99 }),
+                "utf-8"
+            );
+            sm.invalidateWorkspaceConfigCache();
+            assert.equal(sm.getActiveIdleTimeoutSeconds(), 99);
+            assert.match(sm.getCurrentActivity()?.details ?? "", /Agent is thinking/);
+        } finally {
+            fs.rmSync(dirA, { recursive: true, force: true });
+            fs.rmSync(dirB, { recursive: true, force: true });
+        }
+    });
+
+    it("exposes sorted env-overridden keys, redacted global config snapshot, and guarded getWorkspaceCwd", async () => {
+        const wsDir = fs.mkdtempSync(path.join(os.tmpdir(), "ws-getters-"));
+        try {
+            const sm = new PresenceStateMachine(DEFAULT_CONFIG, {
+                env: {
+                    AGY_DISCORD_WEBHOOK_URL: "https://discord.com/api/webhooks/111/env-secret",
+                    AGY_DISCORD_PRIVACY_PROFILE: "stealth",
+                    AGY_DISCORD_IDLE_TIMEOUT: "45"
+                },
+                globalConfig: {
+                    webhookUrl: "https://discord.com/api/webhooks/222/global-secret",
+                    showRepoButton: false,
+                    logEnabled: false
+                }
+            });
+
+            // Sorted keys only; never values
+            assert.deepEqual(sm.getEnvOverriddenKeys(), [
+                "idleTimeoutSeconds",
+                "privacyMode",
+                "privacyProfile",
+                "webhookUrl"
+            ]);
+
+            // Global config snapshot omits webhookUrl and is a shallow copy
+            const snap1 = sm.getGlobalConfigSnapshot();
+            assert.deepEqual(snap1, { showRepoButton: false, logEnabled: false });
+            assert.equal("webhookUrl" in snap1, false);
+            snap1.showRepoButton = true;
+            assert.equal(sm.getGlobalConfigSnapshot().showRepoButton, false);
+
+            // updateGlobalConfig refreshes snapshot and still omits webhookUrl
+            sm.updateGlobalConfig({
+                webhookUrl: "https://discord.com/api/webhooks/333/new-secret",
+                privacyProfile: "showcase",
+                idleTimeoutSeconds: 200
+            });
+            const snap2 = sm.getGlobalConfigSnapshot();
+            assert.deepEqual(snap2, {
+                privacyProfile: "showcase",
+                privacyMode: false,
+                idleTimeoutSeconds: 200
+            });
+            assert.equal("webhookUrl" in snap2, false);
+
+            // getWorkspaceCwd returns cwd only for tracked non-default opaque public IDs
+            const wsPublicId = toPublicWorkspaceId(normalizeWorkspaceKey(wsDir));
+            assert.equal(sm.getWorkspaceCwd(DEFAULT_WORKSPACE_KEY), undefined);
+            assert.equal(sm.getWorkspaceCwd(normalizeWorkspaceKey(wsDir)), undefined);
+            assert.equal(sm.getWorkspaceCwd(wsPublicId), undefined);
+
+            await sm.handleHook({ event: "PreInvocation", conversationId: "c-default" });
+            assert.equal(sm.getWorkspaceCwd(DEFAULT_WORKSPACE_KEY), undefined);
+
+            await sm.handleHook({ event: "PreInvocation", conversationId: "c-ws", cwd: wsDir });
+            assert.equal(sm.getWorkspaceCwd(normalizeWorkspaceKey(wsDir)), undefined);
+            assert.equal(sm.getWorkspaceCwd(wsPublicId), path.resolve(wsDir));
         } finally {
             fs.rmSync(wsDir, { recursive: true, force: true });
         }
