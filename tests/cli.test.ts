@@ -1,6 +1,7 @@
 import { afterEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -673,6 +674,101 @@ describe("cli", () => {
             assert.equal(networkErrRes.exitCode, 1);
             assert.ok(!networkErrRes.output.includes(SECRET_WEBHOOK_TOKEN));
             assert.match(networkErrRes.output, /network_error/);
+        });
+    });
+
+    describe("legacy pre-v1.6.0 daemon detection", () => {
+        it("reports RUNNING (legacy pre-v1.6.0 daemon) in --status and WARN in --doctor when pipe replies {ok:true} without data", async () => {
+            const fx = setupIsolatedFixture();
+            const pipePath = process.platform === "win32"
+                ? `\\\\.\\pipe\\agy-cli-legacy-${process.pid}-${Date.now()}`
+                : path.join(fx.root, "legacy.sock");
+
+            const sockets = new Set<net.Socket>();
+            const legacyServer = net.createServer((socket) => {
+                sockets.add(socket);
+                let buffer = "";
+                socket.on("data", (chunk) => {
+                    buffer += chunk.toString("utf8");
+                    const lines = buffer.split("\n");
+                    buffer = lines.pop() ?? "";
+                    for (const line of lines) {
+                        if (!line.trim()) continue;
+                        socket.write(JSON.stringify({ ok: true }) + "\n");
+                    }
+                });
+                socket.on("error", () => sockets.delete(socket));
+                socket.on("close", () => sockets.delete(socket));
+            });
+
+            try {
+                await new Promise<void>((resolve, reject) => {
+                    legacyServer.once("error", reject);
+                    legacyServer.listen(pipePath, () => resolve());
+                });
+
+                const env = { ...fx.env, AGY_IPC_PATH: pipePath };
+
+                const statusText = await runCli(["--status"], {
+                    env,
+                    homedir: fx.homedir,
+                    cwd: fx.cwd,
+                    globalConfigPath: fx.globalConfigPath,
+                    hostConfigPath: fx.hostConfigPath,
+                    pidFile: fx.pidFile,
+                    logFile: fx.logFile
+                });
+                assert.equal(statusText.exitCode, 1);
+                assert.match(statusText.output, /Status: RUNNING \(legacy pre-v1\.6\.0 daemon\)/);
+                assert.match(statusText.output, /node bin\/daemon\.js/i);
+                assert.match(statusText.output, /restart Antigravity/i);
+                assert.ok(!statusText.output.includes("Status: STOPPED"));
+
+                const statusJson = await runCli(["--status", "--json"], {
+                    env,
+                    homedir: fx.homedir,
+                    cwd: fx.cwd,
+                    globalConfigPath: fx.globalConfigPath,
+                    hostConfigPath: fx.hostConfigPath,
+                    pidFile: fx.pidFile,
+                    logFile: fx.logFile
+                });
+                assert.equal(statusJson.exitCode, 1);
+                const parsedStatus = JSON.parse(statusJson.output) as {
+                    running: boolean;
+                    legacy: boolean;
+                    ipcPath: string;
+                    message: string;
+                };
+                assert.equal(parsedStatus.running, true);
+                assert.equal(parsedStatus.legacy, true);
+                assert.equal(parsedStatus.ipcPath, pipePath);
+                assert.match(parsedStatus.message, /pre-v1\.6\.0/i);
+
+                const doctorRes = await runCli(["--doctor", "--json"], {
+                    env,
+                    homedir: fx.homedir,
+                    cwd: fx.cwd,
+                    globalConfigPath: fx.globalConfigPath,
+                    hostConfigPath: fx.hostConfigPath,
+                    pidFile: fx.pidFile,
+                    logFile: fx.logFile,
+                    nodeVersion: "v24.1.0",
+                    probeDiscordIpc: async () => ["\\\\.\\pipe\\discord-ipc-0"]
+                });
+                assert.equal(doctorRes.exitCode, 0);
+                const parsedDoctor = JSON.parse(doctorRes.output) as { checks: CliCheckResult[] };
+                const runtimeCheck = parsedDoctor.checks.find((c) => c.id === "daemon-runtime");
+                assert.ok(runtimeCheck);
+                assert.equal(runtimeCheck.level, "WARN");
+                assert.match(runtimeCheck.message, /Legacy pre-v1\.6\.0 daemon/i);
+                assert.ok(!runtimeCheck.message.includes("Daemon is not running"));
+            } finally {
+                for (const sock of sockets) {
+                    sock.destroy();
+                }
+                await new Promise<void>((resolve) => legacyServer.close(() => resolve()));
+            }
         });
     });
 

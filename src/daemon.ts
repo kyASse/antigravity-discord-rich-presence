@@ -944,11 +944,18 @@ export class RpcDaemon {
             TAKEOVER_STATUS_TIMEOUT_MS,
             this.ipcServer.path
         );
+        if (statusRes?.ok && !statusRes.data) {
+            this.logger.warn(
+                "Detected legacy pre-v1.6.0 RPC daemon holding IPC pipe (no status/yield support); stop the old node bin/daemon.js process and restart Antigravity."
+            );
+            return false;
+        }
         if (!statusRes?.ok || !statusRes.data) {
             return false;
         }
 
         const owner = statusRes.data;
+        const ownerPidLabel = existingPid ?? owner.pid ?? "unknown";
         const isHeadlessHook = owner.sidecarMode === false;
         const isLegacySidecar = owner.sidecarMode === true && !owner.webUiEnabled;
         if (!isHeadlessHook && !isLegacySidecar) {
@@ -1023,11 +1030,11 @@ export class RpcDaemon {
 
         if (isLegacySidecar) {
             this.logger.warn(
-                `Existing sidecar (PID ${existingPid ?? "unknown"}) predates v2.0.0 Web UI and did not yield; restart Antigravity or the sidecar once after upgrading to v2.0.0.`
+                `Existing sidecar (PID ${ownerPidLabel}) predates v2.0.0 Web UI and did not yield; restart Antigravity or the sidecar once after upgrading to v2.0.0.`
             );
         } else {
             this.logger.warn(
-                `Timed out waiting for existing daemon (PID ${existingPid ?? "unknown"}) to yield ownership`
+                `Timed out waiting for existing daemon (PID ${ownerPidLabel}) to yield ownership`
             );
         }
         return false;
@@ -1092,6 +1099,12 @@ export class RpcDaemon {
                 await this.ipcServer.start();
             } catch (err) {
                 if (this.isAddrInUseError(err)) {
+                    if (this.sidecarMode && this.webUiPort !== undefined) {
+                        const tookOver = await this.attemptSidecarTakeover(claim.existingPid);
+                        if (tookOver) {
+                            return;
+                        }
+                    }
                     await this.forwardInitialPayloadAndYield(
                         initialPayload,
                         claim.existingPid,
@@ -1122,6 +1135,12 @@ export class RpcDaemon {
             this.pidLock.releaseOwnership();
             this.ownsPidLock = false;
             if (this.isAddrInUseError(err)) {
+                if (this.sidecarMode && this.webUiPort !== undefined) {
+                    const tookOver = await this.attemptSidecarTakeover();
+                    if (tookOver) {
+                        return;
+                    }
+                }
                 await this.forwardInitialPayloadAndYield(
                     initialPayload,
                     undefined,

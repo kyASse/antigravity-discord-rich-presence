@@ -2580,6 +2580,131 @@ main().catch((err) => {
         }
     });
 
+    it("takes over ownership on EADDRINUSE when a headless daemon uses a different PLUGIN_DATA PID file", async () => {
+        const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "agy-daemon-cross-pd-"));
+        const testPipe = process.platform === "win32"
+            ? `\\\\.\\pipe\\agy-daemon-cross-pd-${process.pid}-${Date.now()}`
+            : path.join(tmpRoot, "daemon.sock");
+        const pidFileA = path.join(tmpRoot, "pd-a", "daemon.pid");
+        const pidFileB = path.join(tmpRoot, "pd-b", "daemon.pid");
+        fs.mkdirSync(path.dirname(pidFileA), { recursive: true });
+        fs.mkdirSync(path.dirname(pidFileB), { recursive: true });
+
+        let headlessYielded = false;
+        const headless = new RpcDaemon(DEFAULT_CONFIG, {
+            ipcPath: testPipe,
+            pidFile: pidFileA,
+            throttleMs: 0,
+            sidecarMode: false,
+            env: {},
+            onYieldExit: () => {
+                headlessYielded = true;
+            },
+            rpcClient: {
+                login: async () => {},
+                destroy: async () => {},
+                user: { setActivity: async () => {}, clearActivity: async () => {} }
+            } as any
+        });
+
+        const sidecar = new RpcDaemon(DEFAULT_CONFIG, {
+            ipcPath: testPipe,
+            pidFile: pidFileB,
+            throttleMs: 0,
+            sidecarMode: true,
+            webUiPort: 0,
+            env: {},
+            rpcClient: {
+                login: async () => {},
+                destroy: async () => {},
+                user: { setActivity: async () => {}, clearActivity: async () => {} }
+            } as any
+        });
+
+        try {
+            await headless.start();
+            assert.equal(headless.ipcServer.isListening, true);
+
+            await sidecar.start();
+            assert.equal(headlessYielded, true);
+            assert.equal(headless.ipcServer.isListening, false);
+            assert.equal(sidecar.ipcServer.isListening, true);
+            assert.equal(sidecar.getStatusSnapshot().webUiEnabled, true);
+            assert.equal(fs.existsSync(pidFileB), true);
+        } finally {
+            await sidecar.stop();
+            await headless.stop();
+            fs.rmSync(tmpRoot, { recursive: true, force: true });
+        }
+    });
+
+    it("warns and yields cleanly when a legacy pre-v1.6.0 daemon holds the IPC pipe without a PID lock", async () => {
+        const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "agy-daemon-legacy-pre160-"));
+        const testPipe = process.platform === "win32"
+            ? `\\\\.\\pipe\\agy-daemon-legacy-pre160-${process.pid}-${Date.now()}`
+            : path.join(tmpRoot, "daemon.sock");
+        const pidFileB = path.join(tmpRoot, "daemon.pid");
+        const logFile = path.join(tmpRoot, "daemon.log");
+
+        const sockets = new Set<net.Socket>();
+        const legacyServer = net.createServer((socket) => {
+            sockets.add(socket);
+            let buffer = "";
+            socket.on("data", (chunk) => {
+                buffer += chunk.toString("utf8");
+                const lines = buffer.split("\n");
+                buffer = lines.pop() ?? "";
+                for (const line of lines) {
+                    if (!line.trim()) continue;
+                    socket.write(JSON.stringify({ ok: true }) + "\n");
+                }
+            });
+            socket.on("error", () => sockets.delete(socket));
+            socket.on("close", () => sockets.delete(socket));
+        });
+
+        const sidecar = new RpcDaemon(DEFAULT_CONFIG, {
+            ipcPath: testPipe,
+            pidFile: pidFileB,
+            logFile,
+            throttleMs: 0,
+            sidecarMode: true,
+            webUiPort: 0,
+            env: {},
+            rpcClient: {
+                login: async () => {},
+                destroy: async () => {},
+                user: { setActivity: async () => {}, clearActivity: async () => {} }
+            } as any
+        });
+
+        try {
+            await new Promise<void>((resolve, reject) => {
+                legacyServer.once("error", reject);
+                legacyServer.listen(testPipe, () => resolve());
+            });
+
+            await assert.rejects(
+                () => sidecar.start(),
+                (err: unknown) => err instanceof DaemonAlreadyRunningError
+            );
+            assert.equal(sidecar.ipcServer.isListening, false);
+            assert.equal(fs.existsSync(pidFileB), false);
+
+            const logContent = fs.readFileSync(logFile, "utf8");
+            assert.match(logContent, /\[WARN\]/);
+            assert.match(logContent, /legacy pre-v1\.6\.0/i);
+            assert.match(logContent, /node bin\/daemon\.js/i);
+        } finally {
+            for (const sock of sockets) {
+                sock.destroy();
+            }
+            await new Promise<void>((resolve) => legacyServer.close(() => resolve()));
+            await sidecar.stop();
+            fs.rmSync(tmpRoot, { recursive: true, force: true });
+        }
+    });
+
     it("provides sanitized control center state, recent logs, forceReconnect, clearPresenceNow, and testWebhookNow", async () => {
         const { EventEmitter } = await import("node:events");
         const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "agy-daemon-control-"));
