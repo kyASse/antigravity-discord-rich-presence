@@ -19,7 +19,9 @@ import {
     toPluginOverrides,
     toWorkspaceOverrides,
     loadDaemonConfig,
-    resolveWorkspaceConfig
+    resolveWorkspaceConfig,
+    writeGlobalConfigAtomic,
+    writeWorkspaceConfigAtomic
 } from "../src/config";
 import { DEFAULT_CONFIG, DEFAULT_SUBAGENT_TTL_MS, type PluginConfig } from "../src/types";
 
@@ -604,6 +606,263 @@ describe("Persistent Config Loader", () => {
             assert.doesNotThrow(() => watcher.start());
             assert.doesNotThrow(() => watcher.stop());
         } finally {
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+    });
+
+    it("writeGlobalConfigAtomic preserves existing keys including webhookUrl, applies removeKeys, normalizes privacy coupling, and writes 0o600", () => {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "config-write-global-"));
+        try {
+            const globalPath = path.join(tmpDir, "nested", "antigravity-discord-rpc.json");
+
+            // Treats ENOENT as {}
+            const first = writeGlobalConfigAtomic(globalPath, {
+                webhookUrl: "https://discord.com/api/webhooks/111/keep-me",
+                logEnabled: false,
+                privacyProfile: "stealth",
+                idleTimeoutSeconds: 120,
+                watchdogTimeoutSeconds: 900,
+                subagentTtlSeconds: 120,
+                unknownKey: "ignored"
+            } as any);
+
+            assert.equal(first.webhookUrl, "https://discord.com/api/webhooks/111/keep-me");
+            assert.equal(first.logEnabled, false);
+            assert.equal(first.privacyProfile, "stealth");
+            assert.equal(first.privacyMode, true);
+            assert.equal(first.idleTimeoutSeconds, 120);
+            assert.equal("watchdogTimeoutSeconds" in first, false);
+            assert.equal("subagentTtlSeconds" in first, false);
+            assert.equal("unknownKey" in first, false);
+
+            const rawFirst = fs.readFileSync(globalPath, "utf8");
+            assert.ok(rawFirst.endsWith("\n"));
+            if (process.platform !== "win32") {
+                assert.equal(fs.statSync(globalPath).mode & 0o777, 0o600);
+            }
+            const parsedFirst = JSON.parse(rawFirst);
+            assert.equal(parsedFirst.watchdogTimeoutSeconds, 900);
+            assert.equal(parsedFirst.subagentTtlSeconds, 120);
+            assert.equal(parsedFirst.privacyMode, true);
+            assert.equal("unknownKey" in parsedFirst, false);
+
+            // Editing unrelated field preserves webhookUrl & daemon-only keys
+            const second = writeGlobalConfigAtomic(globalPath, {
+                privacyProfile: "showcase"
+            });
+            assert.equal(second.webhookUrl, "https://discord.com/api/webhooks/111/keep-me");
+            assert.equal(second.privacyProfile, "showcase");
+            assert.equal(second.privacyMode, false);
+            const parsedSecond = JSON.parse(fs.readFileSync(globalPath, "utf8"));
+            assert.equal(parsedSecond.webhookUrl, "https://discord.com/api/webhooks/111/keep-me");
+            assert.equal(parsedSecond.privacyMode, false);
+            assert.equal(parsedSecond.watchdogTimeoutSeconds, 900);
+
+            // privacyProfile: "balanced" sets privacyMode: false; privacyMode: true sets privacyProfile: "stealth"
+            writeGlobalConfigAtomic(globalPath, { privacyMode: true });
+            let parsed = JSON.parse(fs.readFileSync(globalPath, "utf8"));
+            assert.equal(parsed.privacyProfile, "stealth");
+            assert.equal(parsed.privacyMode, true);
+
+            writeGlobalConfigAtomic(globalPath, { privacyProfile: "balanced" });
+            parsed = JSON.parse(fs.readFileSync(globalPath, "utf8"));
+            assert.equal(parsed.privacyProfile, "balanced");
+            assert.equal(parsed.privacyMode, false);
+
+            writeGlobalConfigAtomic(globalPath, { privacyMode: false });
+            parsed = JSON.parse(fs.readFileSync(globalPath, "utf8"));
+            assert.equal(parsed.privacyProfile, "balanced");
+            assert.equal(parsed.privacyMode, false);
+
+            // Explicit removeKeys deletes webhookUrl cleanly
+            const afterRemove = writeGlobalConfigAtomic(globalPath, {}, { removeKeys: ["webhookUrl"] });
+            assert.equal("webhookUrl" in afterRemove, false);
+            parsed = JSON.parse(fs.readFileSync(globalPath, "utf8"));
+            assert.equal("webhookUrl" in parsed, false);
+
+            // Removing privacyProfile without explicit privacyMode also clears coupled privacyMode
+            writeGlobalConfigAtomic(globalPath, { privacyProfile: "stealth" });
+            writeGlobalConfigAtomic(globalPath, {}, { removeKeys: ["privacyProfile"] });
+            parsed = JSON.parse(fs.readFileSync(globalPath, "utf8"));
+            assert.equal("privacyProfile" in parsed, false);
+            assert.equal("privacyMode" in parsed, false);
+
+            // Whitespace-only file is treated as {}
+            fs.writeFileSync(globalPath, "   \n\t  ", "utf8");
+            const fromWhitespace = writeGlobalConfigAtomic(globalPath, { showRepoButton: false });
+            assert.deepEqual(fromWhitespace, { showRepoButton: false });
+        } finally {
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+    });
+
+    it("writeGlobalConfigAtomic and writeWorkspaceConfigAtomic refuse to overwrite malformed or non-object JSON without leaking homedir", () => {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "config-write-malformed-"));
+        const globalPath = path.join(tmpDir, "antigravity-discord-rpc.json");
+        const wsDir = path.join(tmpDir, "ws");
+        const wsPath = getWorkspaceConfigPath(wsDir);
+        fs.mkdirSync(path.dirname(wsPath), { recursive: true });
+        try {
+            for (const badContent of ["{ invalid json", "[1, 2, 3]", "null", '"str"']) {
+                fs.writeFileSync(globalPath, badContent, "utf8");
+                assert.throws(
+                    () => writeGlobalConfigAtomic(globalPath, { showRepoButton: false }),
+                    (err: unknown) => {
+                        const msg = err instanceof Error ? err.message : String(err);
+                        return (
+                            msg.includes("Refusing to overwrite malformed JSON config") &&
+                            !msg.includes(os.homedir())
+                        );
+                    }
+                );
+                assert.equal(fs.readFileSync(globalPath, "utf8"), badContent);
+
+                fs.writeFileSync(wsPath, badContent, "utf8");
+                assert.throws(
+                    () => writeWorkspaceConfigAtomic(wsDir, { showRepoButton: false }),
+                    /Refusing to overwrite malformed JSON config/
+                );
+                assert.equal(fs.readFileSync(wsPath, "utf8"), badContent);
+            }
+        } finally {
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+    });
+
+    it("writeWorkspaceConfigAtomic strips global/daemon-only keys, normalizes privacy coupling, applies removeKeys, and refuses symlinked .agents dir", () => {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "config-write-ws-"));
+        const wsDir = path.join(tmpDir, "project");
+        const wsPath = getWorkspaceConfigPath(wsDir);
+        try {
+            fs.mkdirSync(path.dirname(wsPath), { recursive: true });
+            // Pre-seed forbidden keys in existing workspace JSON
+            fs.writeFileSync(
+                wsPath,
+                JSON.stringify({
+                    webhookUrl: "https://discord.com/api/webhooks/999/should-be-stripped",
+                    logEnabled: false,
+                    clientId: "999999",
+                    watchdogTimeoutSeconds: 60,
+                    subagentTtlSeconds: 60,
+                    privacyProfile: "stealth",
+                    idleTimeoutSeconds: 90
+                }),
+                "utf8"
+            );
+
+            const written = writeWorkspaceConfigAtomic(wsDir, {
+                webhookUrl: "https://discord.com/api/webhooks/888/injected",
+                logEnabled: true,
+                clientId: "888888",
+                watchdogTimeoutSeconds: 120,
+                subagentTtlSeconds: 120,
+                showRepoButton: false
+            });
+
+            assert.deepEqual(written, {
+                privacyProfile: "stealth",
+                privacyMode: true,
+                idleTimeoutSeconds: 90,
+                showRepoButton: false
+            });
+
+            const onDisk = JSON.parse(fs.readFileSync(wsPath, "utf8"));
+            assert.deepEqual(onDisk, {
+                privacyProfile: "stealth",
+                privacyMode: true,
+                idleTimeoutSeconds: 90,
+                showRepoButton: false
+            });
+            for (const forbidden of [
+                "webhookUrl",
+                "logEnabled",
+                "clientId",
+                "watchdogTimeoutSeconds",
+                "subagentTtlSeconds"
+            ]) {
+                assert.equal(forbidden in onDisk, false);
+            }
+
+            // Update privacyProfile -> showcase normalizes privacyMode: false; removeKeys removes idleTimeoutSeconds
+            const updated = writeWorkspaceConfigAtomic(
+                wsDir,
+                { privacyProfile: "showcase" },
+                { removeKeys: ["idleTimeoutSeconds", "webhookUrl"] }
+            );
+            assert.deepEqual(updated, {
+                privacyProfile: "showcase",
+                privacyMode: false,
+                showRepoButton: false
+            });
+
+            // Symlinked/junctioned .agents directory must be rejected before mkdirSync/write
+            const symWsDir = path.join(tmpDir, "sym-project");
+            const realAgentsDir = path.join(tmpDir, "real-agents");
+            fs.mkdirSync(symWsDir, { recursive: true });
+            fs.mkdirSync(realAgentsDir, { recursive: true });
+            const symAgents = path.join(symWsDir, ".agents");
+            const dirSymType = process.platform === "win32" ? "junction" : "dir";
+            let created = false;
+            try {
+                fs.symlinkSync(realAgentsDir, symAgents, dirSymType);
+                created = true;
+            } catch (err: any) {
+                if (process.platform !== "win32" || err?.code !== "EPERM") {
+                    throw err;
+                }
+            }
+            if (created) {
+                assert.throws(() =>
+                    writeWorkspaceConfigAtomic(symWsDir, { showRepoButton: false })
+                );
+                assert.equal(fs.existsSync(path.join(realAgentsDir, "discord-rpc.json")), false);
+            }
+        } finally {
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+    });
+
+    it("GlobalConfigWatcher.markSelfWrite returns canonical fingerprint and suppresses duplicate reload events", async () => {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "config-watcher-selfwrite-"));
+        const globalPath = path.join(tmpDir, "antigravity-discord-rpc.json");
+        const changes: Array<Partial<PluginConfig>> = [];
+        const warnings: string[] = [];
+
+        const watcher = new GlobalConfigWatcher({
+            globalConfigPath: globalPath,
+            debounceMs: 40,
+            onChange: (cfg) => changes.push(cfg),
+            onWarning: (msg) => warnings.push(msg)
+        });
+
+        try {
+            watcher.start();
+
+            const written = writeGlobalConfigAtomic(globalPath, {
+                privacyProfile: "showcase",
+                showRepoButton: false
+            });
+            const hash = watcher.markSelfWrite(written);
+            assert.equal(hash, computeConfigFingerprint(written));
+
+            await new Promise((resolve) => setTimeout(resolve, 200));
+            assert.equal(changes.length, 0);
+            assert.equal(warnings.length, 0);
+
+            // External edit with different content still emits onChange normally
+            fs.writeFileSync(
+                globalPath,
+                JSON.stringify({ privacyProfile: "stealth", showRepoButton: false }),
+                "utf8"
+            );
+            await waitForCondition(() => changes.length === 1);
+            assert.deepEqual(changes[0], {
+                privacyProfile: "stealth",
+                privacyMode: true,
+                showRepoButton: false
+            });
+        } finally {
+            watcher.stop();
             fs.rmSync(tmpDir, { recursive: true, force: true });
         }
     });

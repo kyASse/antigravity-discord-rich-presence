@@ -3,6 +3,16 @@
   "args": ["main.mjs"],
   "restart_policy": "on_failure",
   "display_name": "Antigravity Discord Rich Presence Daemon",
-  "description": "Manages real-time Discord Rich Presence, multi-workspace isolation, and local IPC for Antigravity.",
-  "has_web_ui": false
+  "description": "Manages real-time Discord Rich Presence, Control Center Web UI, multi-workspace isolation, and local IPC for Antigravity.",
+  "has_web_ui": true,
+  "ui_config": {
+    "display_name": "Discord Presence Control Center",
+    "views": [
+      {
+        "title": "Discord Presence",
+        "path": "/",
+        "entrypoint": "SIDECAR_UI_ENTRYPOINT_AUX_PANE"
+      }
+    ]
+  }
 }

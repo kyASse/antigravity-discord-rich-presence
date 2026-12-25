@@ -1,6 +1,6 @@
 import net from "node:net";
 import fs from "node:fs";
-import type { HookPayload, IpcQueryPayload } from "./types.js";
+import type { HookPayload, IpcCommandPayload, IpcQueryPayload } from "./types.js";
 
 export interface IpcResponseEnvelope<T = unknown> {
     ok: boolean;
@@ -33,6 +33,7 @@ export class IpcServer {
     public readonly path: string;
     public onMessage?: (payload: HookPayload) => void | Promise<void>;
     public onQuery?: (query: IpcQueryPayload) => Record<string, unknown> | Promise<Record<string, unknown>>;
+    public onCommand?: (cmd: IpcCommandPayload) => boolean | Promise<boolean>;
     private server: net.Server | null = null;
     private readonly connections = new Set<net.Socket>();
     private _isListening = false;
@@ -103,6 +104,23 @@ export class IpcServer {
                                     }
                                 } else if (!socket.destroyed) {
                                     socket.write(JSON.stringify({ ok: false, error: "unsupported_query" }) + "\n");
+                                }
+                                continue;
+                            }
+                            if (
+                                parsed &&
+                                typeof parsed === "object" &&
+                                !Array.isArray(parsed) &&
+                                typeof (parsed as Record<string, unknown>).__command === "string"
+                            ) {
+                                const commandName = (parsed as Record<string, unknown>).__command;
+                                if (commandName === "yield_to_sidecar" && this.onCommand) {
+                                    const accepted = await this.onCommand(parsed as IpcCommandPayload);
+                                    if (!socket.destroyed) {
+                                        socket.write(JSON.stringify({ ok: Boolean(accepted) }) + "\n");
+                                    }
+                                } else if (!socket.destroyed) {
+                                    socket.write(JSON.stringify({ ok: false, error: "unsupported_command" }) + "\n");
                                 }
                                 continue;
                             }

@@ -9,9 +9,9 @@ This plugin displays your real-time agent activity, current project, Git branch,
 ## Features
 
 - **Native Sidecar & Smart Hybrid Architecture**:
-  - **Native Antigravity Sidecar ([`sidecars/daemon/sidecar.json`](./sidecars/daemon/sidecar.json))**: Allows Antigravity to manage the persistent daemon directly (`restart_policy: "on_failure"`), clearing Discord presence on idle without triggering restart loops and exiting cleanly if disabled in host config.
+  - **Native Antigravity Sidecar ([`sidecars/daemon/sidecar.json`](./sidecars/daemon/sidecar.json))**: Allows Antigravity to manage the persistent daemon directly (`restart_policy: "on_failure"`), exposing the **Discord Presence Control Center** Aux Pane Web UI (`has_web_ui: true`), clearing Discord presence on idle without triggering restart loops, and exiting cleanly if disabled in host config.
   - **Lightweight Dispatcher (`bin/dispatch.js`)**: Executes synchronously on Antigravity lifecycle hooks, transmitting state changes over an IPC socket in under 50ms. Never stalls agent turns or tool execution, and automatically spawns the background daemon as a fallback for workspace-scoped or standalone installs.
-  - **Persistent Background Daemon (`bin/daemon.js`)**: Maintains Discord RPC IPC connection, handles auto-reconnection with backoff, throttles presence updates to Discord's rate limits (2s window), enforces single-instance PID locking, hot-reloads global preferences, monitors host plugin enablement read-only, and manages idle timers.
+  - **Persistent Background Daemon (`bin/daemon.js`)**: Connects directly to Discord via a zero-dependency native IPC client (`discord-ipc-0..9`), handles sleep/wake heartbeats and auto-reconnection with backoff, throttles presence updates to Discord's rate limits (2s window), enforces single-instance PID locking, hot-reloads global preferences, monitors host plugin enablement read-only, and manages idle timers.
 - **Self-Service CLI Diagnostics & Bundled Skill**:
   - Dedicated CLI (`bin/cli.js` / `antigravity-discord-rpc`) with `--status`, `--doctor`, and `--test-webhook` (with `--json` support and automatic secret/home-path redaction).
   - Bundled Antigravity skill ([`skills/discord-rpc/SKILL.md`](./skills/discord-rpc/SKILL.md)) for troubleshooting, privacy profile adjustments, and safe webhook verification via chat.
@@ -103,6 +103,32 @@ Activate the plugin only for a specific repository:
   ```
 
 After installing or cloning, **restart Antigravity App** (or start a new conversation session). For global installs, Antigravity can launch the native sidecar ([`sidecars/daemon/sidecar.json`](./sidecars/daemon/sidecar.json) → [`sidecars/daemon/main.mjs`](./sidecars/daemon/main.mjs)); for workspace-scoped or standalone installs, hooks auto-spawn `bin/daemon.js` automatically. Disabling the plugin in Antigravity Customizations is detected read-only via `~/.gemini/config/config.json`, clearing Discord activity and shutting down cleanly.
+
+### Upgrading from `v1.6.0`
+
+When upgrading an existing `v1.6.0` installation to `v2.0.0`, perform a **one-time restart of Antigravity App** (or restart the sidecar) so the old `v1.6.0` sidecar releases the single-instance IPC lock and Antigravity launches the `v2.0.0` sidecar with the Control Center Web UI (`ANTIGRAVITY_SIDECAR_WEB_PORT`).
+
+---
+
+## Discord Presence Control Center
+
+When launched as an Antigravity sidecar with `ANTIGRAVITY_SIDECAR_WEB_PORT`, the daemon hosts an embedded local Control Center accessible from the Aux Pane pill (`[Discord Presence Control Center](sidecar://<plugin-dir>/daemon/)`, configured in [`sidecars/daemon/sidecar.json`](./sidecars/daemon/sidecar.json)):
+
+- **Live Discord Preview Card**: Mirrors your active presence state (`THINKING`, `EXECUTING_TOOL`, `WAITING_REVIEW`, `IDLE`), details, tech stack / status badge icons, elapsed timer, and repository or custom buttons in real time.
+- **Privacy Profile Switcher**: Toggle `stealth`, `balanced`, or `showcase` profiles, idle timeout, repository/branch button settings, and custom companion buttons without restarting the daemon.
+- **Global-Only Webhook Studio**: Configure `webhookUrl` and `notifyMinSeconds` in Global Config (`~/.gemini/antigravity-discord-rpc.json`) and trigger test deliveries safely without exposing webhook secrets or mutating workspace configs.
+- **Sanitized Log Viewer**: Tail recent `daemon.log` entries with webhook tokens, credentials, and `<USER_HOME>` paths automatically redacted.
+- **`127.0.0.1` Loopback Security**: Binds strictly to `127.0.0.1` (never `0.0.0.0`), validates `Host`, `Origin`, `Sec-Fetch-Site`, and per-boot `X-Agy-Csrf-Token` via `crypto.timingSafeEqual`, enforces strict CSP (`default-src 'none'`) and a 16 KB body cap, and strips `webhookUrl` and raw home paths from all API responses.
+
+---
+
+## Zero-Dependency Native Discord IPC
+
+Starting in `v2.0.0`, the daemon communicates directly with Discord Desktop via [`src/discord-ipc.ts`](./src/discord-ipc.ts):
+
+- **Cross-Platform Transport Discovery (`discord-ipc-0..9`)**: Probes Windows named pipes (`\\?\pipe\discord-ipc-*`), macOS/Linux `$XDG_RUNTIME_DIR` / `$TMPDIR` / `/tmp`, Snap (`snap.discord`), and Flatpak (`app/com.discordapp.Discord`, `DiscordCanary`, `DiscordPTB`, `dev.vencord.Vesktop`) sockets.
+- **Sleep/Wake `PING`/`PONG` Heartbeat**: Sends periodic IPC `PING` frames (`15s` interval, `30s` timeout) to detect stale sockets after OS sleep/wake and reconnect automatically with bounded backoff and a `1 MiB` frame cap.
+- **Zero Runtime Dependencies**: [`package.json`](./package.json) maintains `"dependencies": {}` (`npm ls --prod` is empty) and keeps `bin/daemon.js <= 350 KB`.
 
 ---
 
@@ -314,6 +340,7 @@ See [`AGENTS.md`](./AGENTS.md) for the full module layering contract and Archite
 - [ADR-002: Zero Host DB Access & Read-Only Host Config](./docs/adr/ADR-002-zero-host-db-and-readonly-config.md)
 - [ADR-003: Anti-AV & Security Hygiene](./docs/adr/ADR-003-anti-av-and-security-hygiene.md)
 - [ADR-004: `@xhayper/discord-rpc` Dependency & Roadmap](./docs/adr/ADR-004-discord-rpc-dependency-and-roadmap.md)
+- [ADR-005: Sidecar Web UI & Loopback Security](./docs/adr/ADR-005-sidecar-web-ui-and-loopback-security.md)
 
 ---
 

@@ -247,16 +247,27 @@ async function defaultProbeDiscordIpc(env: NodeJS.ProcessEnv): Promise<string[]>
     return results.filter((item): item is string => item !== null);
 }
 
-async function defaultQueryDaemonStatus(ipcPath: string): Promise<DaemonStatusSnapshot | null> {
+type DaemonStatusQueryResult =
+    | { kind: "running"; snapshot: DaemonStatusSnapshot }
+    | { kind: "legacy" }
+    | { kind: "stopped" };
+
+const LEGACY_DAEMON_MESSAGE =
+    "Legacy pre-v1.6.0 daemon is holding the IPC pipe (no status/yield support). Stop the old node bin/daemon.js process and restart Antigravity.";
+
+async function defaultQueryDaemonStatusDetailed(ipcPath: string): Promise<DaemonStatusQueryResult> {
     const res = await sendIpcRequest<DaemonStatusSnapshot>(
         { __query: "status" },
         STATUS_QUERY_TIMEOUT_MS,
         ipcPath
     );
     if (res?.ok && res.data) {
-        return res.data;
+        return { kind: "running", snapshot: res.data };
     }
-    return null;
+    if (res?.ok && !res.data) {
+        return { kind: "legacy" };
+    }
+    return { kind: "stopped" };
 }
 
 function isEnoent(err: unknown): boolean {
@@ -323,18 +334,44 @@ async function handleStatus(params: {
     json: boolean;
     ipcPath: string;
     homedir: string;
-    queryDaemonStatus: (ipcPath: string) => Promise<DaemonStatusSnapshot | null>;
+    queryDaemonStatus: (ipcPath: string) => Promise<DaemonStatusQueryResult>;
 }): Promise<CliResult> {
     const { json, ipcPath, homedir, queryDaemonStatus } = params;
     const safeIpcPath = sanitizeText(ipcPath, homedir);
-    let snapshot: DaemonStatusSnapshot | null = null;
+    let result: DaemonStatusQueryResult;
     try {
-        snapshot = await queryDaemonStatus(ipcPath);
+        result = await queryDaemonStatus(ipcPath);
     } catch {
-        snapshot = null;
+        result = { kind: "stopped" };
     }
 
-    if (!snapshot) {
+    if (result.kind === "legacy") {
+        if (json) {
+            return {
+                exitCode: 1,
+                output: JSON.stringify(
+                    {
+                        running: true,
+                        legacy: true,
+                        ipcPath: safeIpcPath,
+                        message: LEGACY_DAEMON_MESSAGE
+                    },
+                    null,
+                    2
+                )
+            };
+        }
+        return {
+            exitCode: 1,
+            output: [
+                "Status: RUNNING (legacy pre-v1.6.0 daemon)",
+                `IPC: ${safeIpcPath}`,
+                LEGACY_DAEMON_MESSAGE
+            ].join("\n")
+        };
+    }
+
+    if (result.kind === "stopped") {
         if (json) {
             return {
                 exitCode: 1,
@@ -358,6 +395,8 @@ async function handleStatus(params: {
             ].join("\n")
         };
     }
+
+    const snapshot = result.snapshot;
 
     const mode = snapshot.sidecarMode ? "sidecar" : "hook";
     const sanitizedSnapshot = {
@@ -384,7 +423,13 @@ async function handleStatus(params: {
             : {}),
         ipcPath: sanitizeText(String(snapshot.ipcPath || ipcPath), homedir),
         logEnabled: Boolean(snapshot.logEnabled),
-        webhookConfigured: Boolean(snapshot.webhookConfigured)
+        webhookConfigured: Boolean(snapshot.webhookConfigured),
+        ...(typeof snapshot.connectedPipe === "string" && snapshot.connectedPipe.length > 0
+            ? { connectedPipe: sanitizeText(snapshot.connectedPipe, homedir) }
+            : {}),
+        ...(typeof snapshot.webUiEnabled === "boolean"
+            ? { webUiEnabled: snapshot.webUiEnabled }
+            : {})
     };
 
     if (json) {
@@ -406,9 +451,13 @@ async function handleStatus(params: {
         `PID: ${sanitizedSnapshot.pid}`,
         `Mode: ${sanitizedSnapshot.mode}`,
         `Uptime: ${formatUptime(sanitizedSnapshot.uptimeSeconds)}`,
-        `Discord: ${discordLabel}`,
-        `Presence: ${sanitizedSnapshot.status}`
+        `Discord: ${discordLabel}`
     ];
+
+    if (sanitizedSnapshot.connectedPipe !== undefined) {
+        lines.push(`Connected Pipe: ${sanitizedSnapshot.connectedPipe}`);
+    }
+    lines.push(`Presence: ${sanitizedSnapshot.status}`);
 
     if (sanitizedSnapshot.activeWorkspaceName !== undefined) {
         lines.push(`Workspace: ${sanitizedSnapshot.activeWorkspaceName}`);
@@ -429,6 +478,10 @@ async function handleStatus(params: {
         `IPC: ${sanitizedSnapshot.ipcPath}`
     );
 
+    if (sanitizedSnapshot.webUiEnabled !== undefined) {
+        lines.push(`Web UI: ${sanitizedSnapshot.webUiEnabled ? "enabled" : "disabled"}`);
+    }
+
     return {
         exitCode: 0,
         output: lines.join("\n")
@@ -447,7 +500,7 @@ async function handleDoctor(params: {
     pidFile: string;
     logFile: string;
     probeDiscordIpc: () => Promise<string[]>;
-    queryDaemonStatus: (ipcPath: string) => Promise<DaemonStatusSnapshot | null>;
+    queryDaemonStatus: (ipcPath: string) => Promise<DaemonStatusQueryResult>;
 }): Promise<CliResult> {
     const {
         json,
@@ -558,26 +611,33 @@ async function handleDoctor(params: {
         ? describeLogFile(logFile, displayLog)
         : `log: ${displayLog} (unsafe)`;
 
-    let snapshot: DaemonStatusSnapshot | null = null;
+    let statusResult: DaemonStatusQueryResult;
     try {
-        snapshot = await queryDaemonStatus(ipcPath);
+        statusResult = await queryDaemonStatus(ipcPath);
     } catch {
-        snapshot = null;
+        statusResult = { kind: "stopped" };
     }
 
     let runtimeLevel: CliCheckLevel;
     let runtimeMessage: string;
     if (safetyIssues.length > 0) {
         runtimeLevel = "FAIL";
-        const daemonSummary = snapshot
-            ? `daemon running (PID ${snapshot.pid})`
-            : `daemon stopped (${safeIpcPath})`;
+        const daemonSummary =
+            statusResult.kind === "running"
+                ? `daemon running (PID ${statusResult.snapshot.pid})`
+                : statusResult.kind === "legacy"
+                    ? `legacy pre-v1.6.0 daemon running (${safeIpcPath})`
+                    : `daemon stopped (${safeIpcPath})`;
         runtimeMessage = `${safetyIssues.join("; ")}; ${daemonSummary}; ${pidDesc}; ${logDesc}`;
-    } else if (snapshot) {
+    } else if (statusResult.kind === "running") {
+        const snapshot = statusResult.snapshot;
         runtimeLevel = "PASS";
         const mode = snapshot.sidecarMode ? "sidecar" : "hook";
         const discordState = snapshot.discordConnected ? "connected" : "disconnected";
         runtimeMessage = `Daemon running (PID ${snapshot.pid}, mode=${mode}, discord=${discordState}); ${pidDesc}; ${logDesc}`;
+    } else if (statusResult.kind === "legacy") {
+        runtimeLevel = "WARN";
+        runtimeMessage = `${LEGACY_DAEMON_MESSAGE} (ipc=${safeIpcPath}); ${pidDesc}; ${logDesc}`;
     } else {
         runtimeLevel = "WARN";
         runtimeMessage = `Daemon is not running (ipc=${safeIpcPath}); ${pidDesc}; ${logDesc}`;
@@ -760,7 +820,13 @@ export async function runCli(argv: string[], options?: CliRuntimeOptions): Promi
     const hostConfigPath = options?.hostConfigPath ?? getHostConfigPath(homedir);
     const pidFile = options?.pidFile ?? resolveDefaultPidFilePath({ env, homedir });
     const logFile = options?.logFile ?? resolveDefaultLogFilePath({ env, homedir });
-    const queryDaemonStatus = options?.queryDaemonStatus ?? defaultQueryDaemonStatus;
+    const injectedQuery = options?.queryDaemonStatus;
+    const queryDaemonStatus: (ipcPath: string) => Promise<DaemonStatusQueryResult> = injectedQuery
+        ? async (targetPath) => {
+            const snapshot = await injectedQuery(targetPath);
+            return snapshot ? { kind: "running", snapshot } : { kind: "stopped" };
+        }
+        : defaultQueryDaemonStatusDetailed;
     const probeDiscordIpc = options?.probeDiscordIpc ?? (() => defaultProbeDiscordIpc(env));
     const nodeVersion = options?.nodeVersion ?? process.version;
 

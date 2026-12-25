@@ -23,7 +23,7 @@ const require = __createRequire(import.meta.url);
 };
 
 const BUNDLES = [
-    { entry: "src/daemon.ts", out: "bin/daemon.js", maxBytes: 1_750_000 },
+    { entry: "src/daemon.ts", out: "bin/daemon.js", maxBytes: 358_400 },
     { entry: "src/dispatch.ts", out: "bin/dispatch.js", maxBytes: 25_600 },
     { entry: "src/cli.ts", out: "bin/cli.js", maxBytes: 122_880 }
 ] as const;
@@ -36,7 +36,12 @@ const DISPATCH_FORBIDDEN_SYMBOLS = [
     "sendTaskCompletedWebhook"
 ] as const;
 
-const CLI_FORBIDDEN_SYMBOLS = ["@xhayper/discord-rpc", "RpcDaemon"] as const;
+const CLI_FORBIDDEN_SYMBOLS = [
+    "@xhayper/discord-rpc",
+    "RpcDaemon",
+    "NativeDiscordIpcClient",
+    "WebUiServer"
+] as const;
 
 function countOccurrences(haystack: string, needle: string): number {
     if (!needle) return 0;
@@ -95,7 +100,16 @@ describe("Bundle Budget & Isolation Gate", () => {
         }
     });
 
-    it("ensures bin/cli.js excludes @xhayper/discord-rpc and RpcDaemon", () => {
+    it("ensures bin/daemon.js contains 0 occurrences of @xhayper/discord-rpc", () => {
+        const daemonCode = fs.readFileSync(path.join(REPO_ROOT, "bin/daemon.js"), "utf8");
+        assert.equal(
+            countOccurrences(daemonCode, "@xhayper/discord-rpc"),
+            0,
+            'bin/daemon.js must contain 0 occurrences of "@xhayper/discord-rpc"'
+        );
+    });
+
+    it("ensures bin/cli.js excludes @xhayper/discord-rpc, RpcDaemon, NativeDiscordIpcClient, and WebUiServer", () => {
         const cliCode = fs.readFileSync(path.join(REPO_ROOT, "bin/cli.js"), "utf8");
         for (const symbol of CLI_FORBIDDEN_SYMBOLS) {
             assert.equal(

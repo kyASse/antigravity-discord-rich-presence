@@ -76,7 +76,23 @@ Sensitive paths (`.env*`, `*.pem`, `*secret*`, `*credentials*`, `id_rsa`,
 
 ---
 
-## 3. Enabling, Disabling, & Uninstalling the Plugin
+## 3. Control Center UI (Sidecar Web UI)
+
+When the user wants to visually preview their Discord Rich Presence card,
+toggle privacy profiles (`stealth`, `balanced`, `showcase`), configure custom
+buttons or global webhooks, or inspect live sanitized daemon logs, surface the
+sidecar UI link directly (replace `<plugin-dir>` with the installed plugin
+folder name or plugin directory identifier):
+
+- `[Discord Presence Control Center](sidecar://<plugin-dir>/daemon/)`
+
+The Control Center binds strictly to `127.0.0.1`, enforces CSRF and origin
+checks, never echoes raw `webhookUrl` tokens or unredacted home paths, and
+never mutates `~/.gemini/config/config.json`.
+
+---
+
+## 4. Enabling, Disabling, & Uninstalling the Plugin
 
 - **Toggle in Antigravity UI:** Surface the native customization link so the
   user can enable, disable, or inspect the plugin directly (replace `<dir>`
